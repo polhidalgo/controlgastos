@@ -1,4 +1,4 @@
-﻿import { getExpensesByWeek, getWeeklyTotal, getSettings, deleteExpense } from "@/lib/actions";
+﻿import { getExpensesByWeek, getWeeklyTotal, getSettings, deleteExpense, getAmortizedWeeklyCost } from "@/lib/actions";
 import { currentWeekStart } from "@/lib/weeks";
 import { getCategoryMeta } from "@/lib/weeks";
 import { format, parseISO, differenceInCalendarDays } from "date-fns";
@@ -49,10 +49,11 @@ async function DeleteButton({ id }: { id: string }) {
 
 export default async function DashboardPage() {
   const weekStart = currentWeekStart();
-  const [expenseList, total, { weeklyBudget }] = await Promise.all([
+  const [expenseList, total, { weeklyBudget }, amortizedWeekly] = await Promise.all([
     getExpensesByWeek(weekStart),
     getWeeklyTotal(weekStart),
     getSettings(),
+    getAmortizedWeeklyCost(),
   ]);
 
   const percentage = weeklyBudget > 0 ? Math.min((total / weeklyBudget) * 100, 100) : 0;
@@ -131,13 +132,25 @@ export default async function DashboardPage() {
             )}
             <span>{Math.round(percentage)}% de ${weeklyBudget.toFixed(2)}</span>
           </div>
+
+          {amortizedWeekly > 0 && (
+            <div className="mt-3 pt-3 border-t flex items-center justify-between" style={{ borderColor: "#2a2a2a" }}>
+              <span className="text-xs text-zinc-600">Disponible real <span className="text-zinc-700">(incl. fijos)</span></span>
+              <span className="text-sm font-bold" style={{ color: remaining - amortizedWeekly < 0 ? "#f87171" : "#4ade80" }}>
+                ${(remaining - amortizedWeekly).toFixed(2)}
+              </span>
+            </div>
+          )}
         </div>
       </div>
 
       {/* Stat Cards */}
-      <div className="grid grid-cols-3 gap-2.5 animate-slide-up stagger-1">
+      <div className={`grid gap-2.5 animate-slide-up stagger-1 ${amortizedWeekly > 0 ? "grid-cols-2" : "grid-cols-3"}`}>
         <StatCard label="Gastado" value={`$${total.toFixed(0)}`} sub={`de $${weeklyBudget.toFixed(0)}`} />
         <StatCard label="Media/dia" value={`$${dailyAvg.toFixed(0)}`} sub={`${daysElapsed} dia${daysElapsed !== 1 ? "s" : ""}`} />
+        {amortizedWeekly > 0 ? (
+          <StatCard label="Fijos/sem" value={`$${amortizedWeekly.toFixed(0)}`} sub="amortizado" />
+        ) : null}
         <StatCard label="Gastos" value={String(expenseList.length)} sub="esta semana" />
       </div>
 

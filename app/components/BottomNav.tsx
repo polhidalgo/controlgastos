@@ -45,6 +45,15 @@ export default function BottomNav() {
             <span className={`text-[10px] font-semibold tracking-wide mt-0.5 ${active("/add") ? "text-blue-400" : "text-zinc-600"}`}>Anadir</span>
           </Link>
 
+          <Link href="/stats" className={`flex flex-col items-center gap-0.5 px-4 py-1.5 rounded-xl transition-all ${active("/stats") ? "text-blue-400" : "text-zinc-600 hover:text-zinc-300"}`}>
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active("/stats") ? 2.5 : 1.8} strokeLinecap="round" strokeLinejoin="round">
+              <line x1="18" y1="20" x2="18" y2="10"/>
+              <line x1="12" y1="20" x2="12" y2="4"/>
+              <line x1="6" y1="20" x2="6" y2="14"/>
+            </svg>
+            <span className="text-[10px] font-semibold tracking-wide">Stats</span>
+          </Link>
+
           <Link href="/settings" className={`flex flex-col items-center gap-0.5 px-4 py-1.5 rounded-xl transition-all ${active("/settings") ? "text-blue-400" : "text-zinc-600 hover:text-zinc-300"}`}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={active("/settings") ? 2.5 : 1.8} strokeLinecap="round" strokeLinejoin="round">
               <circle cx="12" cy="12" r="3"/>

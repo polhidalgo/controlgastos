@@ -1,10 +1,11 @@
 "use server";
 
 import { db } from "@/db";
-import { expenses, settings } from "@/db/schema";
-import { eq, desc, sql } from "drizzle-orm";
+import { expenses, settings, recurringExpenses } from "@/db/schema";
+import { eq, desc, sql, gte, lt } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { currentWeekStart, getMonday } from "@/lib/weeks";
+import { format, startOfMonth, endOfMonth, subMonths } from "date-fns";
 
 // ─── Expenses ────────────────────────────────────────────────────────────────
 
@@ -86,4 +87,107 @@ export async function updateBudget(budget: number) {
     });
   revalidatePath("/");
   revalidatePath("/settings");
+}
+
+// ─── Recurring Expenses ───────────────────────────────────────────────────────
+
+export type RecurringInput = {
+  name: string;
+  amount: number;
+  frequency: "biweekly" | "monthly";
+  category: string;
+};
+
+export async function getRecurringExpenses() {
+  return db.select().from(recurringExpenses).orderBy(recurringExpenses.createdAt);
+}
+
+export async function createRecurringExpense(input: RecurringInput) {
+  await db.insert(recurringExpenses).values({
+    name: input.name,
+    amount: String(input.amount),
+    frequency: input.frequency,
+    category: input.category,
+  });
+  revalidatePath("/settings");
+  revalidatePath("/");
+}
+
+export async function deleteRecurringExpense(id: string) {
+  await db.delete(recurringExpenses).where(eq(recurringExpenses.id, id));
+  revalidatePath("/settings");
+  revalidatePath("/");
+}
+
+/**
+ * Returns the total weekly amortised cost of all recurring expenses:
+ * - biweekly: amount / 2
+ * - monthly:  amount * 12 / 52
+ */
+export async function getAmortizedWeeklyCost(): Promise<number> {
+  const rows = await db.select().from(recurringExpenses);
+  return rows.reduce((sum, r) => {
+    const amount = parseFloat(r.amount);
+    return sum + (r.frequency === "biweekly" ? amount / 2 : (amount * 12) / 52);
+  }, 0);
+}
+
+// ─── Monthly Summaries (for Stats page) ───────────────────────────────────────
+
+export type MonthlySummary = {
+  month: string;        // "Ene 2026"
+  monthKey: string;     // "2026-01"
+  variableTotal: number;
+  fixedTotal: number;
+  monthlyBudget: number;
+  savings: number;
+  byCategory: { category: string; total: number }[];
+};
+
+export async function getMonthlySummaries(monthsBack = 6): Promise<MonthlySummary[]> {
+  const { weeklyBudget } = await getSettings();
+  const monthlyBudget = weeklyBudget * 52 / 12;
+
+  const recurringRows = await db.select().from(recurringExpenses);
+  const monthlyFixed = recurringRows.reduce((sum, r) => {
+    const amount = parseFloat(r.amount);
+    return sum + (r.frequency === "biweekly" ? amount * 2 : amount);
+  }, 0);
+
+  const summaries: MonthlySummary[] = [];
+
+  for (let i = monthsBack - 1; i >= 0; i--) {
+    const ref = subMonths(new Date(), i);
+    const monthStart = format(startOfMonth(ref), "yyyy-MM-dd");
+    const monthEnd = format(endOfMonth(ref), "yyyy-MM-dd");
+    const monthKey = format(ref, "yyyy-MM");
+    const monthLabel = format(ref, "MMM yyyy");
+
+    const rows = await db
+      .select({
+        category: expenses.category,
+        total: sql<string>`coalesce(sum(${expenses.price}), 0)`,
+      })
+      .from(expenses)
+      .where(
+        sql`${expenses.date} >= ${monthStart} and ${expenses.date} <= ${monthEnd}`
+      )
+      .groupBy(expenses.category);
+
+    const variableTotal = rows.reduce((s, r) => s + parseFloat(r.total), 0);
+    const byCategory = rows.map((r) => ({ category: r.category, total: parseFloat(r.total) }));
+    const savings = monthlyBudget - monthlyFixed - variableTotal;
+
+    summaries.push({
+      month: monthLabel,
+      monthKey,
+      variableTotal,
+      fixedTotal: monthlyFixed,
+      monthlyBudget,
+      savings,
+      byCategory,
+    });
+  }
+
+  return summaries;
 }

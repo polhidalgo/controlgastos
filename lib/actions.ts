@@ -139,6 +139,7 @@ export type MonthlySummary = {
   monthKey: string;     // "2026-01"
   variableTotal: number;
   fixedTotal: number;
+  totalSpent: number;   // variableTotal + fixedTotal
   monthlyBudget: number;
   savings: number;
   byCategory: { category: string; total: number }[];
@@ -153,6 +154,13 @@ export async function getMonthlySummaries(monthsBack = 6): Promise<MonthlySummar
     const amount = parseFloat(r.amount);
     return sum + (r.frequency === "biweekly" ? amount * 2 : amount);
   }, 0);
+
+  const earliestResult = await db
+    .select({ minDate: sql<string>`min(${expenses.date})` })
+    .from(expenses);
+  const earliestMonthKey = earliestResult[0]?.minDate
+    ? format(new Date(earliestResult[0].minDate + "T12:00:00"), "yyyy-MM")
+    : null;
 
   const summaries: MonthlySummary[] = [];
 
@@ -175,7 +183,14 @@ export async function getMonthlySummaries(monthsBack = 6): Promise<MonthlySummar
       .groupBy(expenses.category);
 
     const variableTotal = rows.reduce((s, r) => s + parseFloat(r.total), 0);
+
+    // Skip months before the user started using the app
+    if (variableTotal === 0 && earliestMonthKey !== null && monthKey < earliestMonthKey) {
+      continue;
+    }
+
     const byCategory = rows.map((r) => ({ category: r.category, total: parseFloat(r.total) }));
+    const totalSpent = variableTotal + monthlyFixed;
     const savings = monthlyBudget - monthlyFixed - variableTotal;
 
     summaries.push({
@@ -183,6 +198,7 @@ export async function getMonthlySummaries(monthsBack = 6): Promise<MonthlySummar
       monthKey,
       variableTotal,
       fixedTotal: monthlyFixed,
+      totalSpent,
       monthlyBudget,
       savings,
       byCategory,

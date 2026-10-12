@@ -12,7 +12,7 @@ const todayStr = () => new Date().toISOString().split("T")[0];
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "manual",     label: "Manual",     icon: "✏️" },
-  { id: "photo",      label: "Foto",       icon: "📷" },
+  { id: "photo",      label: "Photo",      icon: "📷" },
   { id: "screenshot", label: "Screenshot", icon: "📱" },
 ];
 
@@ -46,14 +46,17 @@ export default function AddPage() {
       const fd = new FormData();
       fd.append("image", file);
       const res = await fetch("/api/analyze", { method: "POST", body: fd });
-      if (!res.ok) throw new Error("Error al analizar la imagen");
+      if (!res.ok) {
+        const body = await res.json().catch(() => null);
+        throw new Error(body?.error ?? "Failed to analyze image");
+      }
       const data: AnalysisResult = await res.json();
       setCategory(data.category);
       setPrice(String(data.price));
       setDate(data.date);
       setAnalyzed(true);
     } catch (e: unknown) {
-      setError(e instanceof Error ? e.message : "Error inesperado");
+      setError(e instanceof Error ? e.message : "Unexpected error");
     } finally {
       setAnalyzing(false);
     }
@@ -67,7 +70,7 @@ export default function AddPage() {
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!category || !price || !date) {
-      setError("Categoria, precio y fecha son obligatorios");
+      setError("Category, price and date are required");
       return;
     }
     setSaving(true);
@@ -82,7 +85,7 @@ export default function AddPage() {
       });
       router.push("/");
     } catch {
-      setError("Error al guardar el gasto");
+      setError("Failed to save expense");
       setSaving(false);
     }
   }
@@ -103,8 +106,8 @@ export default function AddPage() {
     <div className="space-y-5 animate-fade-in">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-white">Nuevo gasto</h1>
-        <p className="text-sm text-zinc-600 mt-0.5">Elige como quieres registrarlo</p>
+        <h1 className="text-2xl font-bold text-white">New expense</h1>
+        <p className="text-sm text-zinc-600 mt-0.5">Choose how you want to log it</p>
       </div>
 
       {/* Tab selector */}
@@ -151,8 +154,8 @@ export default function AddPage() {
                 <div className="w-12 h-12 border-4 border-blue-900 border-t-blue-500 rounded-full animate-spin" />
               </div>
               <div>
-                <p className="font-semibold text-blue-400">Analizando imagen...</p>
-                <p className="text-sm text-zinc-600 mt-0.5">La IA esta extrayendo los datos</p>
+                <p className="font-semibold text-blue-400">Analyzing image...</p>
+                <p className="text-sm text-zinc-600 mt-0.5">AI is extracting the data</p>
               </div>
             </div>
           ) : (
@@ -165,17 +168,17 @@ export default function AddPage() {
               </div>
               <div>
                 <p className="font-semibold text-zinc-300">
-                  {tab === "photo" ? "Fotografía el recibo" : "Sube el screenshot"}
+                  {tab === "photo" ? "Take a photo of the receipt" : "Upload the screenshot"}
                 </p>
                 <p className="text-sm text-zinc-600 mt-0.5">
-                  {tab === "photo" ? "Toca para abrir la camara" : "Toca para seleccionar una imagen"}
+                  {tab === "photo" ? "Tap to open the camera" : "Tap to select an image"}
                 </p>
               </div>
               <div
                 className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-full border"
                 style={{ background: "rgba(59,130,246,0.1)", color: "#60a5fa", borderColor: "rgba(59,130,246,0.2)" }}
               >
-                IA extrae categoria, precio y fecha
+                AI extracts category, price and date
               </div>
             </div>
           )}
@@ -187,11 +190,11 @@ export default function AddPage() {
         <div className="rounded-2xl px-4 py-3 flex items-center gap-3 animate-scale-in border" style={{ background: "rgba(34,197,94,0.08)", borderColor: "rgba(34,197,94,0.2)" }}>
           <div className="w-8 h-8 rounded-xl flex items-center justify-center text-lg flex-shrink-0" style={{ background: "rgba(34,197,94,0.15)" }}>✓</div>
           <div className="flex-1">
-            <p className="text-sm font-semibold" style={{ color: "#4ade80" }}>Imagen analizada correctamente</p>
-            <p className="text-xs text-zinc-500">Revisa y ajusta los datos si es necesario</p>
+            <p className="text-sm font-semibold" style={{ color: "#4ade80" }}>Image analyzed successfully</p>
+            <p className="text-xs text-zinc-500">Review and adjust the data if needed</p>
           </div>
           <button onClick={resetForm} className="text-xs font-medium text-zinc-500 hover:text-zinc-300">
-            Nueva
+            New
           </button>
         </div>
       )}
@@ -210,7 +213,7 @@ export default function AddPage() {
 
           {/* Category grid */}
           <div>
-            <label className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest block mb-2">Categoria</label>
+            <label className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest block mb-2">Category</label>
             <div className="grid grid-cols-3 gap-2">
               {CATEGORIES.map((cat) => {
                 const isSelected = category === cat.label;
@@ -245,7 +248,7 @@ export default function AddPage() {
                 type="text"
                 value={category}
                 onChange={(e) => setCategory(e.target.value)}
-                placeholder="O escribe una categoria..."
+                placeholder="Or type a category..."
                 className="w-full text-sm px-3 py-2.5 focus:ring-2 focus:ring-blue-500"
                 style={INPUT_STYLE}
               />
@@ -254,7 +257,7 @@ export default function AddPage() {
 
           {/* Price */}
           <div>
-            <label className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest block mb-2">Precio (AUD)</label>
+            <label className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest block mb-2">Price (AUD)</label>
             <div className="relative">
               <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-lg text-zinc-600">$</span>
               <input
@@ -273,7 +276,7 @@ export default function AddPage() {
 
           {/* Date */}
           <div>
-            <label className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest block mb-2">Fecha</label>
+            <label className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest block mb-2">Date</label>
             <input
               type="date"
               value={date}
@@ -287,13 +290,13 @@ export default function AddPage() {
           {/* Description */}
           <div>
             <label className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest block mb-2">
-              Nota <span className="font-normal normal-case text-zinc-700">(opcional)</span>
+              Note <span className="font-normal normal-case text-zinc-700">(optional)</span>
             </label>
             <input
               type="text"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="Ej: Compra semanal en Woolworths..."
+              placeholder="e.g. Weekly shop at Woolworths..."
               className="w-full text-sm px-4 py-3 focus:ring-2 focus:ring-blue-500"
               style={INPUT_STYLE}
             />
@@ -312,10 +315,10 @@ export default function AddPage() {
             {saving ? (
               <span className="flex items-center justify-center gap-2">
                 <div className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                Guardando...
+                Saving...
               </span>
             ) : (
-              "Guardar gasto"
+              "Save expense"
             )}
           </button>
         </form>

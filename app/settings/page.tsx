@@ -12,8 +12,8 @@ export default async function SettingsPage() {
   return (
     <div className="space-y-5 animate-fade-in">
       <div>
-        <h1 className="text-2xl font-bold text-white">Ajustes</h1>
-        <p className="text-sm text-zinc-600 mt-0.5">Presupuesto y gastos fijos</p>
+        <h1 className="text-2xl font-bold text-white">Settings</h1>
+        <p className="text-sm text-zinc-600 mt-0.5">Budget and fixed expenses</p>
       </div>
 
       <div
@@ -25,9 +25,9 @@ export default async function SettingsPage() {
 
       <div className="space-y-2 animate-slide-up stagger-2">
         {[
-          { icon: "📅", text: "El presupuesto aplica de Lunes a Domingo" },
-          { icon: "🔄", text: "Cada semana se resetea automaticamente" },
-          { icon: "🤖", text: "Las imagenes se analizan con IA y no se almacenan" },
+          { icon: "📅", text: "Budget runs Monday to Sunday" },
+          { icon: "🔄", text: "Resets automatically each week" },
+          { icon: "🤖", text: "Images are analyzed by AI and not stored" },
         ].map((item) => (
           <div
             key={item.icon}

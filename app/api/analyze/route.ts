@@ -13,6 +13,20 @@ Respond ONLY with a valid JSON object like:
 {"category": "Groceries", "price": 45.80, "date": "2026-04-12"}`;
 
 export async function POST(req: NextRequest) {
+  if (!process.env.GROQ_API_KEY) {
+    return NextResponse.json({ error: "GROQ_API_KEY is not set" }, { status: 500 });
+  }
+
+  try {
+    return await analyze(req);
+  } catch (err) {
+    console.error("[analyze]", err);
+    const message = err instanceof Error ? err.message : String(err);
+    return NextResponse.json({ error: message }, { status: 500 });
+  }
+}
+
+async function analyze(req: NextRequest) {
   const formData = await req.formData();
   const file = formData.get("image") as File | null;
 

@@ -27,8 +27,8 @@ const INPUT_STYLE = {
 };
 
 const FREQ_LABELS: Record<string, string> = {
-  biweekly: "Quincenal",
-  monthly: "Mensual",
+  biweekly: "Biweekly",
+  monthly: "Monthly",
 };
 
 const FREQ_WEEKLY: Record<string, (a: number) => number> = {
@@ -57,7 +57,7 @@ export default function SettingsClient({ currentBudget, recurringExpenses }: Pro
   async function handleBudgetSubmit(e: React.FormEvent) {
     e.preventDefault();
     const value = parseFloat(budget);
-    if (isNaN(value) || value <= 0) { setBudgetError("Introduce un presupuesto valido"); return; }
+    if (isNaN(value) || value <= 0) { setBudgetError("Please enter a valid budget"); return; }
     setBudgetError("");
     startBudgetTransition(async () => {
       await updateBudget(value);
@@ -69,7 +69,7 @@ export default function SettingsClient({ currentBudget, recurringExpenses }: Pro
   async function handleAddRecurring(e: React.FormEvent) {
     e.preventDefault();
     const amount = parseFloat(recAmount);
-    if (!recName || isNaN(amount) || amount <= 0) { setRecError("Nombre e importe son obligatorios"); return; }
+    if (!recName || isNaN(amount) || amount <= 0) { setRecError("Name and amount are required"); return; }
     setRecError("");
     startRecTransition(async () => {
       await createRecurringExpense({ name: recName, amount, frequency: recFreq, category: recCategory });
@@ -83,7 +83,7 @@ export default function SettingsClient({ currentBudget, recurringExpenses }: Pro
 
       {/* ── Budget ─────────────────────────────────────────────────────── */}
       <section>
-        <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-4">Presupuesto semanal</p>
+        <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-4">Weekly budget</p>
         <form onSubmit={handleBudgetSubmit} className="space-y-4">
           <div className="relative">
             <span className="absolute left-4 top-1/2 -translate-y-1/2 font-bold text-lg text-zinc-600">$</span>
@@ -105,7 +105,7 @@ export default function SettingsClient({ currentBudget, recurringExpenses }: Pro
           )}
           {saved && (
             <div className="rounded-xl px-4 py-3 flex items-center gap-2 border" style={{ background: "rgba(34,197,94,0.08)", borderColor: "rgba(34,197,94,0.2)" }}>
-              <span>✓</span><p className="text-sm font-semibold" style={{ color: "#4ade80" }}>Guardado</p>
+              <span>✓</span><p className="text-sm font-semibold" style={{ color: "#4ade80" }}>Saved</p>
             </div>
           )}
 
@@ -114,14 +114,14 @@ export default function SettingsClient({ currentBudget, recurringExpenses }: Pro
             className="w-full text-white font-bold py-3.5 rounded-2xl transition-all disabled:opacity-30 text-base"
             style={{ background: isBudgetPending ? "#1a1a1a" : "#3b82f6", boxShadow: isBudgetPending ? "none" : "0 4px 24px rgba(59,130,246,0.3)" }}
           >
-            {isBudgetPending ? "Guardando..." : "Guardar presupuesto"}
+            {isBudgetPending ? "Saving..." : "Save budget"}
           </button>
         </form>
       </section>
 
       {/* ── Recurring Expenses ─────────────────────────────────────────── */}
       <section>
-        <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-4">Gastos Fijos</p>
+        <p className="text-[10px] font-bold text-zinc-500 uppercase tracking-widest mb-4">Fixed Expenses</p>
 
         {/* Existing list */}
         {recurringExpenses.length > 0 && (
@@ -146,23 +146,19 @@ export default function SettingsClient({ currentBudget, recurringExpenses }: Pro
                       </span>
                     </div>
                     <p className="text-xs text-zinc-600 mt-0.5">
-                      ${amount.toFixed(2)} · ~${weekly.toFixed(2)}/semana · {r.category}
+                      ${amount.toFixed(2)} · ~${weekly.toFixed(2)}/week · {r.category}
                     </p>
                   </div>
-                  <form action={async () => {
-                    "use server";
-                  }}>
-                    <button
-                      type="button"
-                      onClick={() => startDeleteTransition(async () => { await deleteRecurringExpense(r.id); router.refresh(); })}
-                      disabled={isDeleting}
-                      className="w-8 h-8 flex items-center justify-center rounded-full text-zinc-700 hover:text-red-400 hover:bg-red-500/10 transition-all"
-                    >
-                      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-                        <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
-                      </svg>
-                    </button>
-                  </form>
+                  <button
+                    type="button"
+                    onClick={() => startDeleteTransition(async () => { await deleteRecurringExpense(r.id); router.refresh(); })}
+                    disabled={isDeleting}
+                    className="w-8 h-8 flex items-center justify-center rounded-full text-zinc-700 hover:text-red-400 hover:bg-red-500/10 transition-all"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
+                      <line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/>
+                    </svg>
+                  </button>
                 </li>
               );
             })}
@@ -171,13 +167,13 @@ export default function SettingsClient({ currentBudget, recurringExpenses }: Pro
 
         {/* Add form */}
         <form onSubmit={handleAddRecurring} className="space-y-3 pt-3 border-t" style={{ borderColor: "#2a2a2a" }}>
-          <p className="text-xs font-semibold text-zinc-600">Anadir gasto fijo</p>
+          <p className="text-xs font-semibold text-zinc-600">Add fixed expense</p>
 
           <input
             type="text"
             value={recName}
             onChange={(e) => setRecName(e.target.value)}
-            placeholder="Nombre (ej: Renta)"
+            placeholder="Name (e.g. Rent)"
             className="w-full text-sm px-4 py-3 focus:ring-2 focus:ring-blue-500"
             style={INPUT_STYLE}
           />
@@ -201,8 +197,8 @@ export default function SettingsClient({ currentBudget, recurringExpenses }: Pro
               className="flex-1 text-sm px-3 py-3 focus:ring-2 focus:ring-blue-500"
               style={INPUT_STYLE}
             >
-              <option value="biweekly">Quincenal</option>
-              <option value="monthly">Mensual</option>
+              <option value="biweekly">Biweekly</option>
+              <option value="monthly">Monthly</option>
             </select>
           </div>
 
@@ -228,7 +224,7 @@ export default function SettingsClient({ currentBudget, recurringExpenses }: Pro
             className="w-full text-white font-bold py-3 rounded-2xl transition-all disabled:opacity-30 text-sm"
             style={{ background: "#1a1a1a", border: "1px solid #2a2a2a" }}
           >
-            {isRecPending ? "Guardando..." : "+ Anadir gasto fijo"}
+            {isRecPending ? "Saving..." : "+ Add fixed expense"}
           </button>
         </form>
       </section>

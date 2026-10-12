@@ -3,10 +3,10 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 
 const LINKS = [
-  { href: "/", label: "Inicio" },
-  { href: "/history", label: "Historial" },
-  { href: "/stats", label: "Estadísticas" },
-  { href: "/settings", label: "Ajustes" },
+  { href: "/", label: "Home" },
+  { href: "/history", label: "History" },
+  { href: "/stats", label: "Statistics" },
+  { href: "/settings", label: "Settings" },
 ];
 
 export default function TopNav() {
@@ -27,7 +27,7 @@ export default function TopNav() {
         <div className="w-8 h-8 rounded-xl bg-blue-500 flex items-center justify-center text-white font-bold text-sm shadow-lg shadow-blue-500/30">
           $
         </div>
-        <span className="font-bold text-lg text-white">Control Gastos</span>
+        <span className="font-bold text-lg text-white">Expense Tracker</span>
       </Link>
 
       {/* Nav links */}
@@ -53,7 +53,7 @@ export default function TopNav() {
             <line x1="12" y1="5" x2="12" y2="19"/>
             <line x1="5" y1="12" x2="19" y2="12"/>
           </svg>
-          Añadir
+          Add
         </Link>
       </div>
     </nav>

@@ -54,7 +54,7 @@ export default function MonthlyComparisonChart({ data }: Props) {
   if (!hasData) {
     return (
       <div className="flex items-center justify-center h-32 text-xs text-zinc-600">
-        Sin datos suficientes
+        Not enough data
       </div>
     );
   }
@@ -87,9 +87,9 @@ export default function MonthlyComparisonChart({ data }: Props) {
           y={maxBudget}
           stroke="#3b82f6"
           strokeDasharray="4 4"
-          label={{ value: "Presupuesto", position: "right", fill: "#3b82f6", fontSize: 9 }}
+          label={{ value: "Budget", position: "right", fill: "#3b82f6", fontSize: 9 }}
         />
-        <Bar dataKey="fixedTotal" name="Fijos" stackId="a" fill="#ef4444" radius={[0, 0, 4, 4]} />
+        <Bar dataKey="fixedTotal" name="Fixed" stackId="a" fill="#ef4444" radius={[0, 0, 4, 4]} />
         <Bar dataKey="variableTotal" name="Variable" stackId="a" fill="#3b82f6" radius={[4, 4, 0, 0]} />
       </BarChart>
     </ResponsiveContainer>

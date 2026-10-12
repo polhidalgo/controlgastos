@@ -1,18 +1,22 @@
-﻿import { getPastWeeks, getSettings } from "@/lib/actions";
+﻿import { getPastWeeks, getSettings, getAmortizedWeeklyCost } from "@/lib/actions";
 import { format, parseISO } from "date-fns";
 import WeeklyBarChart from "../components/WeeklyBarChart";
 
 export const dynamic = "force-dynamic";
 
 export default async function HistoryPage() {
-  const [weeks, { weeklyBudget }] = await Promise.all([getPastWeeks(), getSettings()]);
+  const [weeks, { weeklyBudget }, amortizedWeekly] = await Promise.all([
+    getPastWeeks(),
+    getSettings(),
+    getAmortizedWeeklyCost(),
+  ]);
 
   const chartData = weeks.slice(0, 8).reverse().map((week) => {
     const weekStart = parseISO(week.weekStart);
     const name = format(weekStart, "d MMM");
     return {
       name,
-      total: parseFloat(week.total),
+      total: parseFloat(week.total) + amortizedWeekly,
       budget: weeklyBudget,
     };
   });
@@ -20,8 +24,8 @@ export default async function HistoryPage() {
   return (
     <div className="space-y-5 animate-fade-in">
       <div>
-        <h1 className="text-2xl font-bold text-white">Historial</h1>
-        <p className="text-sm text-zinc-600 mt-0.5">Semanas anteriores</p>
+        <h1 className="text-2xl font-bold text-white">History</h1>
+        <p className="text-sm text-zinc-600 mt-0.5">Previous weeks</p>
       </div>
 
       {/* Bar chart overview */}
@@ -30,7 +34,7 @@ export default async function HistoryPage() {
           className="rounded-3xl p-4 border animate-slide-up"
           style={{ background: "#1a1a1a", borderColor: "#2a2a2a" }}
         >
-          <p className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest mb-3">Gasto semanal</p>
+          <p className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest mb-3">Weekly spending</p>
           <WeeklyBarChart data={chartData} />
         </div>
       )}
@@ -43,15 +47,16 @@ export default async function HistoryPage() {
           >
             📅
           </div>
-          <p className="text-zinc-400 font-semibold mb-1">Sin historial aun</p>
-          <p className="text-zinc-600 text-sm">Las semanas pasadas apareceran aqui</p>
+          <p className="text-zinc-400 font-semibold mb-1">No history yet</p>
+          <p className="text-zinc-600 text-sm">Past weeks will appear here</p>
         </div>
       ) : (
         <ul className="space-y-3">
           {weeks.map((week, i) => {
-            const total = parseFloat(week.total);
-            const over = total > weeklyBudget;
-            const pct = weeklyBudget > 0 ? Math.min((total / weeklyBudget) * 100, 100) : 0;
+            const variableTotal = parseFloat(week.total);
+            const effectiveTotal = variableTotal + amortizedWeekly;
+            const over = effectiveTotal > weeklyBudget;
+            const pct = weeklyBudget > 0 ? Math.min((effectiveTotal / weeklyBudget) * 100, 100) : 0;
 
             const weekStart = parseISO(week.weekStart);
             const weekEnd = new Date(weekStart);
@@ -70,8 +75,13 @@ export default async function HistoryPage() {
                   <div>
                     <p className="text-xs text-zinc-600 font-medium mb-0.5">{label}</p>
                     <p className="text-2xl font-bold" style={{ color: over ? "#f87171" : "#f5f5f5" }}>
-                      ${total.toFixed(2)}
+                      ${effectiveTotal.toFixed(2)}
                     </p>
+                    {amortizedWeekly > 0 && (
+                      <p className="text-xs text-zinc-600 mt-0.5">
+                        ${variableTotal.toFixed(2)} variable + ${amortizedWeekly.toFixed(2)} fixed
+                      </p>
+                    )}
                   </div>
                   <div
                     className="px-2.5 py-1 rounded-xl border text-xs font-semibold"
@@ -81,7 +91,7 @@ export default async function HistoryPage() {
                         : { background: "rgba(34,197,94,0.1)", color: "#4ade80", borderColor: "rgba(34,197,94,0.25)" }
                     }
                   >
-                    {over ? "Excedido" : "En presupuesto"}
+                    {over ? "Over budget" : "On budget"}
                   </div>
                 </div>
 
@@ -93,11 +103,11 @@ export default async function HistoryPage() {
                 </div>
 
                 <div className="flex justify-between text-xs text-zinc-600">
-                  <span>{Number(week.count)} gastos · ${weeklyBudget.toFixed(2)} presupuesto</span>
+                  <span>{Number(week.count)} expenses · ${weeklyBudget.toFixed(2)} budget</span>
                   <span style={{ color: over ? "#f87171" : "#4ade80" }}>
                     {over
-                      ? `+$${(total - weeklyBudget).toFixed(2)} sobre`
-                      : `$${(weeklyBudget - total).toFixed(2)} restante`}
+                      ? `+$${(effectiveTotal - weeklyBudget).toFixed(2)} over`
+                      : `$${(weeklyBudget - effectiveTotal).toFixed(2)} remaining`}
                   </span>
                 </div>
               </li>

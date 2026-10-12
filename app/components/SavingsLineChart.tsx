@@ -41,7 +41,7 @@ export default function SavingsLineChart({ data }: Props) {
   if (!hasData) {
     return (
       <div className="flex items-center justify-center h-32 text-xs text-zinc-600">
-        Sin datos suficientes
+        Not enough data
       </div>
     );
   }

@@ -36,7 +36,7 @@ async function DeleteButton({ id }: { id: string }) {
       <button
         type="submit"
         className="w-8 h-8 flex items-center justify-center rounded-full text-zinc-700 hover:text-red-400 hover:bg-red-500/10 transition-all"
-        title="Eliminar"
+        title="Delete"
       >
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
           <line x1="18" y1="6" x2="6" y2="18"/>
@@ -56,9 +56,10 @@ export default async function DashboardPage() {
     getAmortizedWeeklyCost(),
   ]);
 
-  const percentage = weeklyBudget > 0 ? Math.min((total / weeklyBudget) * 100, 100) : 0;
-  const overBudget = total > weeklyBudget;
-  const remaining = weeklyBudget - total;
+  const effectiveTotal = total + amortizedWeekly;
+  const percentage = weeklyBudget > 0 ? Math.min((effectiveTotal / weeklyBudget) * 100, 100) : 0;
+  const overBudget = effectiveTotal > weeklyBudget;
+  const remaining = weeklyBudget - effectiveTotal;
 
   const weekStartDate = parseISO(weekStart);
   const weekEndDate = new Date(weekStartDate);
@@ -90,29 +91,32 @@ export default async function DashboardPage() {
         <div className="relative">
           <div className="flex items-start justify-between mb-5">
             <div>
-              <p className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest mb-0.5">Semana actual</p>
+              <p className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest mb-0.5">Current week</p>
               <p className="text-sm text-zinc-500">{weekLabel}</p>
             </div>
             {overBudget ? (
               <span className="text-xs font-semibold px-2.5 py-1 rounded-full border" style={{ background: "rgba(239,68,68,0.1)", color: "#f87171", borderColor: "rgba(239,68,68,0.25)" }}>
-                Excedido
+                Over budget
               </span>
             ) : (
               <span className="text-xs font-semibold px-2.5 py-1 rounded-full border" style={{ background: "rgba(59,130,246,0.1)", color: "#60a5fa", borderColor: "rgba(59,130,246,0.25)" }}>
-                {Math.round(percentage)}% usado
+                {Math.round(percentage)}% used
               </span>
             )}
           </div>
 
           <div className="flex items-end justify-between mb-5">
             <div>
-              <p className="text-zinc-600 text-xs mb-1">Gastado</p>
+              <p className="text-zinc-600 text-xs mb-1">Spent</p>
               <p className="font-bold tracking-tight leading-none" style={{ fontSize: "2.8rem", color: overBudget ? "#f87171" : "#f5f5f5" }}>
-                ${total.toFixed(2)}
+                ${effectiveTotal.toFixed(2)}
               </p>
+              {amortizedWeekly > 0 && (
+                <p className="text-[10px] text-zinc-600 mt-0.5">${total.toFixed(2)} variable + ${amortizedWeekly.toFixed(2)} fixed</p>
+              )}
             </div>
             <div className="text-right">
-              <p className="text-zinc-600 text-xs mb-1">Presupuesto</p>
+              <p className="text-zinc-600 text-xs mb-1">Budget</p>
               <p className="text-zinc-300 text-xl font-semibold">${weeklyBudget.toFixed(2)}</p>
             </div>
           </div>
@@ -126,32 +130,23 @@ export default async function DashboardPage() {
 
           <div className="flex justify-between text-xs text-zinc-600">
             {overBudget ? (
-              <span style={{ color: "#f87171" }}>Sobrepasado en ${(total - weeklyBudget).toFixed(2)}</span>
+              <span style={{ color: "#f87171" }}>Over by ${(effectiveTotal - weeklyBudget).toFixed(2)}</span>
             ) : (
-              <span>Quedan <span className="text-white font-semibold">${remaining.toFixed(2)}</span></span>
+              <span>Remaining <span className="text-white font-semibold">${remaining.toFixed(2)}</span></span>
             )}
-            <span>{Math.round(percentage)}% de ${weeklyBudget.toFixed(2)}</span>
+            <span>{Math.round(percentage)}% of ${weeklyBudget.toFixed(2)}</span>
           </div>
-
-          {amortizedWeekly > 0 && (
-            <div className="mt-3 pt-3 border-t flex items-center justify-between" style={{ borderColor: "#2a2a2a" }}>
-              <span className="text-xs text-zinc-600">Disponible real <span className="text-zinc-700">(incl. fijos)</span></span>
-              <span className="text-sm font-bold" style={{ color: remaining - amortizedWeekly < 0 ? "#f87171" : "#4ade80" }}>
-                ${(remaining - amortizedWeekly).toFixed(2)}
-              </span>
-            </div>
-          )}
         </div>
       </div>
 
       {/* Stat Cards */}
-      <div className={`grid gap-2.5 animate-slide-up stagger-1 ${amortizedWeekly > 0 ? "grid-cols-2" : "grid-cols-3"}`}>
-        <StatCard label="Gastado" value={`$${total.toFixed(0)}`} sub={`de $${weeklyBudget.toFixed(0)}`} />
-        <StatCard label="Media/dia" value={`$${dailyAvg.toFixed(0)}`} sub={`${daysElapsed} dia${daysElapsed !== 1 ? "s" : ""}`} />
+      <div className="grid grid-cols-2 gap-2.5 animate-slide-up stagger-1">
+        <StatCard label="Variable" value={`$${total.toFixed(0)}`} sub={`of $${weeklyBudget.toFixed(0)}`} />
+        <StatCard label="Daily avg" value={`$${dailyAvg.toFixed(0)}`} sub={`${daysElapsed} day${daysElapsed !== 1 ? "s" : ""}`} />
         {amortizedWeekly > 0 ? (
-          <StatCard label="Fijos/sem" value={`$${amortizedWeekly.toFixed(0)}`} sub="amortizado" />
+          <StatCard label="Fixed/wk" value={`$${amortizedWeekly.toFixed(0)}`} sub="amortized" />
         ) : null}
-        <StatCard label="Gastos" value={String(expenseList.length)} sub="esta semana" />
+        <StatCard label="Expenses" value={String(expenseList.length)} sub="this week" />
       </div>
 
       {/* Donut Chart */}
@@ -160,7 +155,7 @@ export default async function DashboardPage() {
           className="rounded-3xl p-4 border animate-slide-up stagger-2"
           style={{ background: "#1a1a1a", borderColor: "#2a2a2a" }}
         >
-          <p className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest mb-1">Por categoria</p>
+          <p className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest mb-1">By category</p>
           <DonutChart data={donutData} />
         </div>
       )}
@@ -168,8 +163,8 @@ export default async function DashboardPage() {
       {/* Expense List */}
       <div className="animate-slide-up stagger-3">
         <div className="flex items-center justify-between mb-3">
-          <h2 className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest">Esta semana</h2>
-          <span className="text-xs text-zinc-700">{expenseList.length} gasto{expenseList.length !== 1 ? "s" : ""}</span>
+          <h2 className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest">This week</h2>
+          <span className="text-xs text-zinc-700">{expenseList.length} expense{expenseList.length !== 1 ? "s" : ""}</span>
         </div>
 
         {expenseList.length === 0 ? (
@@ -180,13 +175,13 @@ export default async function DashboardPage() {
             >
               🧾
             </div>
-            <p className="text-zinc-400 font-semibold mb-1">Sin gastos esta semana</p>
-            <p className="text-zinc-600 text-sm mb-5">Empieza registrando tu primer gasto</p>
+            <p className="text-zinc-400 font-semibold mb-1">No expenses this week</p>
+            <p className="text-zinc-600 text-sm mb-5">Start by logging your first expense</p>
             <Link
               href="/add"
               className="bg-blue-500 hover:bg-blue-600 active:scale-95 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition-all"
             >
-              Anadir gasto
+              Add expense
             </Link>
           </div>
         ) : (

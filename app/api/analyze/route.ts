@@ -40,7 +40,7 @@ async function analyze(req: NextRequest) {
   const mimeType = file.type || "image/jpeg";
 
   const response = await groq.chat.completions.create({
-    model: "meta-llama/llama-4-scout-17b-16e-instruct",
+    model: "qwen/qwen3.8-27b",
     messages: [
       {
         role: "user",
@@ -53,10 +53,13 @@ async function analyze(req: NextRequest) {
         ],
       },
     ],
-    max_tokens: 150,
+    max_tokens: 1024,
   });
 
-  const text = response.choices[0]?.message?.content?.trim() ?? "";
+  // Qwen may prepend a <think> block; drop it before looking for the JSON
+  const text = (response.choices[0]?.message?.content ?? "")
+    .replace(/<think>[\s\S]*?<\/think>/g, "")
+    .trim();
 
   // Extract JSON even if the model adds extra text
   const match = text.match(/\{[\s\S]*\}/);

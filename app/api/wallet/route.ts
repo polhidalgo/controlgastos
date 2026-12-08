@@ -17,23 +17,30 @@ import { getGroq, GROQ_MODEL, stripThink } from "@/lib/groq";
  * Every response carries a `message` the shortcut can show as a notification.
  */
 export async function POST(req: NextRequest) {
+  // Logged with every response so each request can be traced in Vercel Logs (never logs the token)
+  const log: Record<string, unknown> = {
+    hasAuthHeader: req.headers.has("authorization"),
+    userAgent: req.headers.get("user-agent"),
+  };
+
   if (!process.env.WALLET_TOKEN) {
-    return reply(500, { ok: false, message: "WALLET_TOKEN no configurado" });
+    return reply(500, { ok: false, message: "WALLET_TOKEN no configurado" }, log);
   }
   if (!isAuthorized(req.headers.get("authorization"))) {
-    return reply(401, { ok: false, message: "Token incorrecto" });
+    return reply(401, { ok: false, message: "Token incorrecto" }, log);
   }
 
   let body: Record<string, unknown>;
   try {
     body = await req.json();
   } catch {
-    return reply(400, { ok: false, message: "JSON inválido" });
+    return reply(400, { ok: false, message: "JSON inválido" }, log);
   }
+  log.input = { merchant: body.merchant, amount: body.amount, card: body.card, date: body.date };
 
   const price = parseAmount(body.amount);
   if (price === null) {
-    return reply(422, { ok: false, message: `Importe no válido (${String(body.amount ?? "")}): añádelo a mano` });
+    return reply(422, { ok: false, message: `Importe no válido (${String(body.amount ?? "")}): añádelo a mano` }, log);
   }
 
   const merchant = String(body.merchant ?? "").trim() || "Apple Pay";
@@ -41,20 +48,21 @@ export async function POST(req: NextRequest) {
 
   try {
     if (await isRecentDuplicate(merchant, price, date)) {
-      return reply(200, { ok: true, duplicate: true, price, message: `Ya registrado: $${price.toFixed(2)} · ${merchant}` });
+      return reply(200, { ok: true, duplicate: true, price, message: `Ya registrado: $${price.toFixed(2)} · ${merchant}` }, log);
     }
 
     const category = await categorizeMerchant(merchant);
     await createExpense({ category, price, date, description: merchant, entryType: "wallet" });
 
-    return reply(200, { ok: true, category, price, message: `Registrado: $${price.toFixed(2)} · ${category}` });
+    return reply(200, { ok: true, category, price, message: `Registrado: $${price.toFixed(2)} · ${category}` }, log);
   } catch (err) {
     console.error("[wallet]", err);
-    return reply(500, { ok: false, message: "Error al guardar: añádelo a mano" });
+    return reply(500, { ok: false, message: "Error al guardar: añádelo a mano" }, log);
   }
 }
 
-function reply(status: number, data: Record<string, unknown>) {
+function reply(status: number, data: Record<string, unknown>, log: Record<string, unknown>) {
+  console.log("[wallet]", JSON.stringify({ status, message: data.message, ...log }));
   return NextResponse.json(data, { status });
 }
 

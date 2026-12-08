@@ -4,11 +4,13 @@ import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { createExpense } from "@/lib/actions";
 import { CATEGORIES, getCategoryMeta } from "@/lib/weeks";
+import { format } from "date-fns";
 
 type Tab = "manual" | "photo" | "screenshot";
 type AnalysisResult = { category: string; price: number; date: string };
 
-const todayStr = () => new Date().toISOString().split("T")[0];
+// Local date of the device; toISOString() is UTC and gives yesterday before 10:00 in Brisbane
+const todayStr = () => format(new Date(), "yyyy-MM-dd");
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: "manual",     label: "Manual",     icon: "✏️" },

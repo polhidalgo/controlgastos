@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import Groq from "groq-sdk";
-
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+import { getGroq, GROQ_MODEL, stripThink } from "@/lib/groq";
 
 const SYSTEM_PROMPT = `You are an expense receipt analyzer. 
 Given an image of a receipt, invoice, payment screenshot or similar, extract:
@@ -39,8 +37,8 @@ async function analyze(req: NextRequest) {
   const base64 = Buffer.from(bytes).toString("base64");
   const mimeType = file.type || "image/jpeg";
 
-  const response = await groq.chat.completions.create({
-    model: "qwen/qwen3.8-27b",
+  const response = await getGroq().chat.completions.create({
+    model: GROQ_MODEL,
     messages: [
       {
         role: "user",
@@ -56,10 +54,7 @@ async function analyze(req: NextRequest) {
     max_tokens: 1024,
   });
 
-  // Qwen may prepend a <think> block; drop it before looking for the JSON
-  const text = (response.choices[0]?.message?.content ?? "")
-    .replace(/<think>[\s\S]*?<\/think>/g, "")
-    .trim();
+  const text = stripThink(response.choices[0]?.message?.content ?? "");
 
   // Extract JSON even if the model adds extra text
   const match = text.match(/\{[\s\S]*\}/);

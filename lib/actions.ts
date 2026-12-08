@@ -14,7 +14,7 @@ export type ExpenseInput = {
   price: number;
   date: string; // "yyyy-MM-dd"
   description?: string;
-  entryType: "photo" | "screenshot" | "manual";
+  entryType: "photo" | "screenshot" | "manual" | "wallet";
 };
 
 export async function createExpense(input: ExpenseInput) {

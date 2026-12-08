@@ -1,0 +1,148 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createHash, timingSafeEqual } from "crypto";
+import { and, eq, sql } from "drizzle-orm";
+import { db } from "@/db";
+import { expenses } from "@/db/schema";
+import { createExpense } from "@/lib/actions";
+import { CATEGORIES } from "@/lib/weeks";
+import { getGroq, GROQ_MODEL, stripThink } from "@/lib/groq";
+
+/**
+ * Receives Apple Pay payments from an iOS Shortcuts "Transaction" automation.
+ *
+ * POST /api/wallet
+ * Authorization: Bearer <WALLET_TOKEN>
+ * { "merchant": "Woolworths", "amount": "A$45.80", "card": "ANZ Visa", "date": "2026-12-08" }
+ *
+ * Every response carries a `message` the shortcut can show as a notification.
+ */
+export async function POST(req: NextRequest) {
+  if (!process.env.WALLET_TOKEN) {
+    return reply(500, { ok: false, message: "WALLET_TOKEN no configurado" });
+  }
+  if (!isAuthorized(req.headers.get("authorization"))) {
+    return reply(401, { ok: false, message: "Token incorrecto" });
+  }
+
+  let body: Record<string, unknown>;
+  try {
+    body = await req.json();
+  } catch {
+    return reply(400, { ok: false, message: "JSON inválido" });
+  }
+
+  const price = parseAmount(body.amount);
+  if (price === null) {
+    return reply(422, { ok: false, message: `Importe no válido (${String(body.amount ?? "")}): añádelo a mano` });
+  }
+
+  const merchant = String(body.merchant ?? "").trim() || "Apple Pay";
+  const date = isIsoDate(body.date) ? body.date : todayInBrisbane();
+
+  try {
+    if (await isRecentDuplicate(merchant, price, date)) {
+      return reply(200, { ok: true, duplicate: true, price, message: `Ya registrado: $${price.toFixed(2)} · ${merchant}` });
+    }
+
+    const category = await categorizeMerchant(merchant);
+    await createExpense({ category, price, date, description: merchant, entryType: "wallet" });
+
+    return reply(200, { ok: true, category, price, message: `Registrado: $${price.toFixed(2)} · ${category}` });
+  } catch (err) {
+    console.error("[wallet]", err);
+    return reply(500, { ok: false, message: "Error al guardar: añádelo a mano" });
+  }
+}
+
+function reply(status: number, data: Record<string, unknown>) {
+  return NextResponse.json(data, { status });
+}
+
+/** Constant-time comparison; hashing first makes both buffers the same length. */
+function isAuthorized(header: string | null): boolean {
+  const token = header?.replace(/^Bearer\s+/i, "") ?? "";
+  const a = createHash("sha256").update(token).digest();
+  const b = createHash("sha256").update(process.env.WALLET_TOKEN!).digest();
+  return timingSafeEqual(a, b);
+}
+
+/**
+ * Accepts a number or text like "A$1,234.50", "$45.80" or "12,50 A$".
+ * The last "." or "," followed by 1–2 digits is the decimal separator.
+ */
+function parseAmount(raw: unknown): number | null {
+  let n: number;
+  if (typeof raw === "number") {
+    n = raw;
+  } else {
+    let s = String(raw ?? "").replace(/[^\d.,-]/g, "");
+    const lastSep = Math.max(s.lastIndexOf("."), s.lastIndexOf(","));
+    if (lastSep !== -1 && s.length - lastSep - 1 <= 2) {
+      s = s.slice(0, lastSep).replace(/[.,]/g, "") + "." + s.slice(lastSep + 1);
+    } else {
+      s = s.replace(/[.,]/g, "");
+    }
+    n = Number(s);
+  }
+  if (!Number.isFinite(n) || n <= 0 || n >= 10000) return null;
+  return Math.round(n * 100) / 100;
+}
+
+function isIsoDate(value: unknown): value is string {
+  return typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value);
+}
+
+/** Vercel runs in UTC; toISOString() would give yesterday before 10:00 in Brisbane. */
+function todayInBrisbane(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Australia/Brisbane" }).format(new Date());
+}
+
+/** Same merchant, amount and date logged from Wallet in the last 2 minutes. */
+async function isRecentDuplicate(merchant: string, price: number, date: string): Promise<boolean> {
+  const rows = await db
+    .select({ id: expenses.id })
+    .from(expenses)
+    .where(
+      and(
+        eq(expenses.entryType, "wallet"),
+        eq(expenses.description, merchant),
+        eq(expenses.price, price.toFixed(2)),
+        eq(expenses.date, date),
+        sql`${expenses.createdAt} > now() - interval '2 minutes'`
+      )
+    )
+    .limit(1);
+  return rows.length > 0;
+}
+
+/** Asks Groq for one of the app's categories; any failure or timeout falls back to "Other". */
+async function categorizeMerchant(merchant: string): Promise<string> {
+  if (!process.env.GROQ_API_KEY || merchant === "Apple Pay") return "Other";
+
+  const labels = CATEGORIES.map((c) => c.label);
+  try {
+    const response = await getGroq().chat.completions.create(
+      {
+        model: process.env.GROQ_TEXT_MODEL || GROQ_MODEL,
+        messages: [
+          {
+            role: "user",
+            content:
+              `Classify this card payment merchant (Australia) into exactly one of these categories: ${labels.join(", ")}.\n` +
+              `Merchant: "${merchant}"\n` +
+              `Respond with only the category name.`,
+          },
+        ],
+        temperature: 0,
+        max_tokens: 512,
+      },
+      { timeout: 3000, maxRetries: 0 }
+    );
+
+    const answer = stripThink(response.choices[0]?.message?.content ?? "").toLowerCase();
+    return labels.find((l) => answer === l.toLowerCase()) ?? labels.find((l) => answer.includes(l.toLowerCase())) ?? "Other";
+  } catch (err) {
+    console.error("[wallet] categorize", err);
+    return "Other";
+  }
+}

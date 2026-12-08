@@ -25,6 +25,7 @@ const ENTRY_ICON: Record<string, string> = {
   screenshot: "📱",
   manual: "✏️",
   wallet: "💳",
+  bank: "🏦",
 };
 
 async function DeleteButton({ id }: { id: string }) {

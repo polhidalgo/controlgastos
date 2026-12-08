@@ -1,6 +1,6 @@
 import { pgTable, uuid, text, numeric, date, pgEnum, timestamp, integer } from "drizzle-orm/pg-core";
 
-export const entryTypeEnum = pgEnum("entry_type", ["photo", "screenshot", "manual", "wallet"]);
+export const entryTypeEnum = pgEnum("entry_type", ["photo", "screenshot", "manual", "wallet", "bank"]);
 export const frequencyEnum = pgEnum("frequency", ["biweekly", "monthly"]);
 
 export const expenses = pgTable("expenses", {

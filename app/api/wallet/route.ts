@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createHash, timingSafeEqual } from "crypto";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import { expenses } from "@/db/schema";
 import { createExpense } from "@/lib/actions";
 import { CATEGORIES } from "@/lib/weeks";
 import { getGroq, GROQ_MODEL, stripThink } from "@/lib/groq";
+import { sameMerchant, UNKNOWN_MERCHANT } from "@/lib/merchant";
+
+/** "wallet" = iOS Wallet Transaction trigger, "bank" = bank app notification. */
+type Source = "wallet" | "bank";
 
 /**
  * Receives card payments from iOS Shortcuts automations.
@@ -49,12 +53,14 @@ export async function POST(req: NextRequest) {
   let merchantRaw = body.merchant;
   let amountRaw = body.amount;
   let category: string | undefined;
+  let source: Source = "wallet";
 
   // Bank notification: no structured amount, only text to read it from
   const notificationText = [body.title, body.body, body.text]
     .filter((v): v is string => typeof v === "string" && v.trim() !== "")
     .join(" — ");
   if (notificationText && (amountRaw === undefined || amountRaw === "")) {
+    source = "bank";
     const parsed = await parseNotification(notificationText);
     log.parsed = parsed;
     if (!parsed.expense) {
@@ -70,16 +76,19 @@ export async function POST(req: NextRequest) {
     return reply(422, { ok: false, message: `Importe no válido (${String(amountRaw ?? "")}): añádelo a mano` }, log);
   }
 
-  const merchant = String(merchantRaw ?? "").trim() || "Apple Pay";
+  const merchant = String(merchantRaw ?? "").trim() || UNKNOWN_MERCHANT;
   const date = isIsoDate(body.date) ? body.date : todayInBrisbane();
+  log.source = source;
 
   try {
-    if (await isRecentDuplicate(merchant, price, date)) {
-      return reply(200, { ok: true, duplicate: true, price, message: `Ya registrado: $${price.toFixed(2)} · ${merchant}` }, log);
+    const duplicate = await findDuplicate(merchant, price, source);
+    if (duplicate) {
+      log.duplicateOf = duplicate;
+      return reply(200, { ok: true, duplicate: true, price, message: `Ya registrado: $${price.toFixed(2)} · ${duplicate.description}` }, log);
     }
 
     category ??= await categorizeMerchant(merchant);
-    await createExpense({ category, price, date, description: merchant, entryType: "wallet" });
+    await createExpense({ category, price, date, description: merchant, entryType: source });
 
     return reply(200, { ok: true, category, price, message: `Registrado: $${price.toFixed(2)} · ${category}` }, log);
   } catch (err) {
@@ -133,26 +142,39 @@ function todayInBrisbane(): string {
 }
 
 /** Same merchant, amount and date logged from Wallet in the last 2 minutes. */
-async function isRecentDuplicate(merchant: string, price: number, date: string): Promise<boolean> {
+/**
+ * The same purchase can arrive twice: from the Wallet trigger and from the bank notification
+ * (which may come minutes later and names the shop differently), or from both partners' phones.
+ * A previous automatic expense counts as the same purchase when the amount is identical, the
+ * merchant names match loosely, and it was saved within:
+ *   - 30 minutes if it came from the other trigger
+ *   - 2 minutes if it came from the same trigger (so two real identical purchases still count)
+ */
+async function findDuplicate(merchant: string, price: number, source: Source) {
   const rows = await db
-    .select({ id: expenses.id })
+    .select({
+      id: expenses.id,
+      description: expenses.description,
+      source: expenses.entryType,
+      sameSourceWindow: sql<boolean>`${expenses.createdAt} > now() - interval '2 minutes'`,
+    })
     .from(expenses)
     .where(
       and(
-        eq(expenses.entryType, "wallet"),
-        eq(expenses.description, merchant),
+        inArray(expenses.entryType, ["wallet", "bank"]),
         eq(expenses.price, price.toFixed(2)),
-        eq(expenses.date, date),
-        sql`${expenses.createdAt} > now() - interval '2 minutes'`
+        sql`${expenses.createdAt} > now() - interval '30 minutes'`
       )
-    )
-    .limit(1);
-  return rows.length > 0;
+    );
+
+  return rows.find(
+    (r) => sameMerchant(r.description ?? "", merchant) && (r.source !== source || r.sameSourceWindow)
+  );
 }
 
 /** Asks Groq for one of the app's categories; any failure or timeout falls back to "Other". */
 async function categorizeMerchant(merchant: string): Promise<string> {
-  if (!process.env.GROQ_API_KEY || merchant === "Apple Pay") return "Other";
+  if (!process.env.GROQ_API_KEY || merchant === UNKNOWN_MERCHANT) return "Other";
 
   const labels = CATEGORIES.map((c) => c.label);
   try {

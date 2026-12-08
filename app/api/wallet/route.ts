@@ -8,11 +8,16 @@ import { CATEGORIES } from "@/lib/weeks";
 import { getGroq, GROQ_MODEL, stripThink } from "@/lib/groq";
 
 /**
- * Receives Apple Pay payments from an iOS Shortcuts "Transaction" automation.
+ * Receives card payments from iOS Shortcuts automations.
  *
  * POST /api/wallet
  * Authorization: Bearer <WALLET_TOKEN>
- * { "merchant": "Woolworths", "amount": "A$45.80", "card": "ANZ Visa", "date": "2026-12-08" }
+ *
+ * Wallet "Transaction" trigger (structured fields):
+ *   { "merchant": "Woolworths", "amount": "A$45.80", "card": "ANZ Visa", "date": "2026-12-08" }
+ *
+ * Bank app "Notification" trigger (free text; merchant and amount are extracted):
+ *   { "title": "CommBank", "body": "You spent $4.50 at HILL STATION CAFE ..." }
  *
  * Every response carries a `message` the shortcut can show as a notification.
  */
@@ -36,14 +41,36 @@ export async function POST(req: NextRequest) {
   } catch {
     return reply(400, { ok: false, message: "JSON inválido" }, log);
   }
-  log.input = { merchant: body.merchant, amount: body.amount, card: body.card, date: body.date };
+  log.input = {
+    merchant: body.merchant, amount: body.amount, card: body.card, date: body.date,
+    title: body.title, body: body.body, text: body.text,
+  };
 
-  const price = parseAmount(body.amount);
-  if (price === null) {
-    return reply(422, { ok: false, message: `Importe no válido (${String(body.amount ?? "")}): añádelo a mano` }, log);
+  let merchantRaw = body.merchant;
+  let amountRaw = body.amount;
+  let category: string | undefined;
+
+  // Bank notification: no structured amount, only text to read it from
+  const notificationText = [body.title, body.body, body.text]
+    .filter((v): v is string => typeof v === "string" && v.trim() !== "")
+    .join(" — ");
+  if (notificationText && (amountRaw === undefined || amountRaw === "")) {
+    const parsed = await parseNotification(notificationText);
+    log.parsed = parsed;
+    if (!parsed.expense) {
+      return reply(200, { ok: true, ignored: true, message: "Notificación ignorada: no es un gasto" }, log);
+    }
+    merchantRaw = parsed.merchant;
+    amountRaw = parsed.amount;
+    category = parsed.category;
   }
 
-  const merchant = String(body.merchant ?? "").trim() || "Apple Pay";
+  const price = parseAmount(amountRaw);
+  if (price === null) {
+    return reply(422, { ok: false, message: `Importe no válido (${String(amountRaw ?? "")}): añádelo a mano` }, log);
+  }
+
+  const merchant = String(merchantRaw ?? "").trim() || "Apple Pay";
   const date = isIsoDate(body.date) ? body.date : todayInBrisbane();
 
   try {
@@ -51,7 +78,7 @@ export async function POST(req: NextRequest) {
       return reply(200, { ok: true, duplicate: true, price, message: `Ya registrado: $${price.toFixed(2)} · ${merchant}` }, log);
     }
 
-    const category = await categorizeMerchant(merchant);
+    category ??= await categorizeMerchant(merchant);
     await createExpense({ category, price, date, description: merchant, entryType: "wallet" });
 
     return reply(200, { ok: true, category, price, message: `Registrado: $${price.toFixed(2)} · ${category}` }, log);
@@ -153,4 +180,69 @@ async function categorizeMerchant(merchant: string): Promise<string> {
     console.error("[wallet] categorize", err);
     return "Other";
   }
+}
+
+type ParsedNotification = {
+  expense: boolean;
+  merchant?: string;
+  amount?: number | string;
+  category?: string;
+  source: "ai" | "regex";
+};
+
+/**
+ * Reads a bank push notification. Groq extracts merchant, amount, category and
+ * whether it is money going out; if Groq is unavailable, a regex fallback is used.
+ */
+async function parseNotification(text: string): Promise<ParsedNotification> {
+  const labels = CATEGORIES.map((c) => c.label);
+
+  if (process.env.GROQ_API_KEY) {
+    try {
+      const response = await getGroq().chat.completions.create(
+        {
+          model: process.env.GROQ_TEXT_MODEL || GROQ_MODEL,
+          messages: [
+            {
+              role: "user",
+              content:
+                `This is a push notification from an Australian bank app (CommBank).\n` +
+                `Notification: """${text}"""\n\n` +
+                `Return ONLY a JSON object: {"expense": boolean, "merchant": string|null, "amount": number|null, "category": string|null}\n` +
+                `- expense: true only for a completed purchase or charge (money leaving the account). ` +
+                `false for incoming money, refunds, declined transactions or anything that is not a transaction.\n` +
+                `- merchant: short readable shop name, without suburb or state (e.g. "Hill Station Cafe").\n` +
+                `- amount: the amount in dollars as a number (e.g. 4.5).\n` +
+                `- category: exactly one of ${labels.join(", ")}.`,
+            },
+          ],
+          temperature: 0,
+          max_tokens: 768,
+        },
+        { timeout: 6000, maxRetries: 0 }
+      );
+
+      const answer = stripThink(response.choices[0]?.message?.content ?? "");
+      const json = answer.match(/\{[\s\S]*\}/);
+      if (json) {
+        const data = JSON.parse(json[0]);
+        const category = labels.find((l) => l.toLowerCase() === String(data.category ?? "").toLowerCase());
+        return {
+          expense: data.expense === true,
+          merchant: typeof data.merchant === "string" ? data.merchant : undefined,
+          amount: typeof data.amount === "number" || typeof data.amount === "string" ? data.amount : undefined,
+          category: category ?? "Other",
+          source: "ai",
+        };
+      }
+    } catch (err) {
+      console.error("[wallet] parseNotification", err);
+    }
+  }
+
+  // Fallback: first dollar amount, merchant after " at ", skip obvious non-expenses
+  const amount = text.match(/\$\s?([\d,]+(?:\.\d{1,2})?)/)?.[1];
+  const notExpense = /(received|deposit|refund|declined|credited|incoming|paid you|sent you)/i.test(text);
+  const merchant = text.match(/\bat\s+(.+?)(?:\.\s|\.$|\s—|$)/i)?.[1]?.trim();
+  return { expense: Boolean(amount) && !notExpense, merchant, amount, source: "regex" };
 }

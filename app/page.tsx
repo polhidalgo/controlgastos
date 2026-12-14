@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { getReviews, getSettings, getWeekSessions } from "@/lib/data";
+import { rateSession } from "@/lib/actions";
 import { dayOffset, planForOffset, prettyDate, programWeek, todayISO, weekDayDate, WEEKDAYS, DAY_OFFSET } from "@/lib/dates";
 import {
   DAY_INFO,
@@ -65,6 +66,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const pending = (["A", "B", "C"] as StrengthDay[]).filter(
     (d) => DAY_OFFSET[d] < offset && strength(d)?.status !== "completed" && !(plan.type === "strength" && plan.day === d),
   );
+  const toRate = sessions.filter((s) => s.source && s.sessionRpe == null);
   const lastReview = reviews[0];
   const daysElapsed = differenceInCalendarDays(parseISO(today), parseISO(settings.startDate)) + 1;
   const pct = Math.min(100, (daysElapsed / (TOTAL_WEEKS * 7)) * 100);
@@ -91,6 +93,10 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         <span className="hidden lg:block w-px h-9 shrink-0" style={{ background: "var(--ink)", opacity: 0.6 }} />
         <WeekStrip week={week} offset={offset} startDate={settings.startDate} sessions={sessions} />
       </div>
+
+      {toRate.map((s) => (
+        <RateCard key={s.id} session={s} />
+      ))}
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3 stagger [&>*]:min-w-0">
         {plan.type === "strength" && (
@@ -155,6 +161,35 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         </div>
       )}
     </div>
+  );
+}
+
+/** Imported Zepp workout waiting for its RPE: one tap per number. */
+function RateCard({ session }: { session: Session }) {
+  const title = session.kind === "mat" ? session.protocol ?? "Mat session" : `Conditioning (${session.day})`;
+  const href = session.kind === "mat" ? `/mat?id=${session.id}` : `/conditioning/${session.week}`;
+  return (
+    <section className="card card-featured p-5 space-y-3 animate-pop">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <span className="badge-yellow">⌚ From Zepp</span>
+          <p className="text-xl font-extrabold tracking-tight mt-2">How hard was {title}?</p>
+          <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
+            {prettyDate(session.date)} · {session.durationMin} min{session.avgHr ? ` · avg ${session.avgHr} / max ${session.maxHr} bpm` : ""}
+          </p>
+        </div>
+        <Link href={href} className="pill !py-1 !px-3 text-xs shrink-0">Details</Link>
+      </div>
+      <div className="grid grid-cols-5 gap-1.5">
+        {Array.from({ length: 10 }, (_, i) => i + 1).map((v) => (
+          <form key={v} action={rateSession.bind(null, session.id, v)}>
+            <button className="w-full h-11 rounded-full text-sm font-extrabold border-2 transition-all active:scale-90 hover:bg-[var(--yellow)]" style={{ borderColor: "var(--ink)" }} aria-label={`RPE ${v}`}>
+              {v}
+            </button>
+          </form>
+        ))}
+      </div>
+    </section>
   );
 }
 

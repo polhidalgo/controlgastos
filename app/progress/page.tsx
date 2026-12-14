@@ -93,7 +93,8 @@ export default async function ProgressPage() {
             const href =
               s.kind === "strength" ? `/session/${s.week}/${s.day}` : s.kind === "conditioning" ? `/conditioning/${s.week}` : `/mat?id=${s.id}`;
             const title =
-              s.kind === "strength" ? `Day ${s.day}` : s.kind === "conditioning" ? `Conditioning (${s.day})` : s.protocol ?? "Mat";
+              (s.kind === "strength" ? `Day ${s.day}` : s.kind === "conditioning" ? `Conditioning (${s.day})` : s.protocol ?? "Mat") +
+              (s.source ? " ⌚" : "");
             return (
               <li key={s.id} style={{ borderColor: "var(--border)" }}>
                 <Link href={href} className="group flex items-center justify-between gap-3 py-3 text-sm">

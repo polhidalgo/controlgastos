@@ -50,3 +50,40 @@ export function contactsDone(sets: LoggedSet[]): number {
 export const cleanNum = (v: string | null | undefined): string | null => (v == null || v === "" ? null : String(Number(v)));
 
 export const fmtKg = (n: number | null | undefined) => (n == null ? "–" : `${Number.isInteger(n) ? n : n.toFixed(1)}`);
+
+/** Heart-rate block of an imported session, in the shape HeartRatePanel expects. */
+export function heartRateData(
+  s: {
+    device: string | null;
+    durationMin: number | null;
+    avgHr: number | null;
+    maxHr: number | null;
+    minHr: number | null;
+    calories: number | null;
+    trainingEffect: string | null;
+    anaerobicEffect: string | null;
+    trainingLoad: number | null;
+    trimp: number | null;
+    hrZones: number[] | null;
+    hrSeries: [number, number][] | null;
+    source: string | null;
+  },
+  zoneMax: number | null,
+) {
+  if (!s.source) return null;
+  return {
+    device: s.device,
+    durationMin: s.durationMin,
+    avgHr: s.avgHr,
+    maxHr: s.maxHr,
+    minHr: s.minHr,
+    calories: s.calories,
+    trainingEffect: s.trainingEffect == null ? null : Number(s.trainingEffect),
+    anaerobicEffect: s.anaerobicEffect == null ? null : Number(s.anaerobicEffect),
+    trainingLoad: s.trainingLoad,
+    trimp: s.trimp,
+    zones: s.hrZones,
+    series: s.hrSeries,
+    zoneMax,
+  };
+}

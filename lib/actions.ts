@@ -9,6 +9,8 @@ import { exerciseNotes, sessions, setLogs, settings } from "@/db/schema";
 import { programWeek, todayISO } from "./dates";
 import { AUTH_COOKIE, authToken, safeNext } from "./auth";
 import { generateWeeklyReview } from "./review";
+import { importWorkout } from "./workout-import";
+import { FitImportError } from "./fit-import";
 import type { Readiness, StrengthDay } from "./program";
 
 const numOrNull = (v: FormDataEntryValue | number | string | null | undefined) => {
@@ -162,6 +164,36 @@ export async function saveMatSession(formData: FormData) {
   redirect("/?saved=mat");
 }
 
+// ─── Zepp .fit import ─────────────────────────────────────────────────────────
+
+export async function importWorkoutAction(_prev: { error?: string } | undefined, formData: FormData) {
+  const file = formData.get("file");
+  if (!(file instanceof Blob) || file.size === 0) return { error: "Choose the .fit file you exported from Zepp." };
+  const target = String(formData.get("target") ?? "mat");
+  let url: string;
+  try {
+    const result = await importWorkout(new Uint8Array(await file.arrayBuffer()), {
+      target: target === "conditioning-main" || target === "conditioning-optional" ? target : "mat",
+      type: strOrNull(formData.get("type")),
+      rpe: numOrNull(formData.get("rpe")),
+      notes: strOrNull(formData.get("notes")),
+    });
+    url = result.kind === "mat" ? `/mat?id=${result.sessionId}&imported=${result.action}` : `/conditioning/${result.week}?saved=${target.endsWith("optional") ? "optional" : "main"}`;
+  } catch (err) {
+    if (err instanceof FitImportError) return { error: err.message };
+    console.error("[import] failed:", err);
+    return { error: "The import failed on the server. Try again in a minute." };
+  }
+  redirect(url);
+}
+
+/** One-tap RPE for an imported session (Today card). */
+export async function rateSession(sessionId: string, rpe: number) {
+  if (rpe < 1 || rpe > 10) return;
+  await db.update(sessions).set({ sessionRpe: String(rpe) }).where(eq(sessions.id, sessionId));
+  revalidatePath("/", "layout");
+}
+
 // ─── Settings ─────────────────────────────────────────────────────────────────
 
 export async function saveSettings(formData: FormData) {
@@ -173,6 +205,7 @@ export async function saveSettings(formData: FormData) {
     bench1rm: strOrNull(formData.get("bench")),
     hangSnatch1rm: strOrNull(formData.get("hangSnatch")),
     hangClean1rm: strOrNull(formData.get("hangClean")),
+    maxHr: numOrNull(formData.get("maxHr")),
     updatedAt: new Date(),
   };
   await db.insert(settings).values({ id: 1, ...values }).onConflictDoUpdate({ target: settings.id, set: values });

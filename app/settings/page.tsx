@@ -22,6 +22,11 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <span className="label">Bodyweight (kg)</span>
           <input name="bodyweight" className="input" inputMode="decimal" defaultValue={settings.bodyweight ?? ""} />
         </label>
+        <label className="block space-y-1">
+          <span className="label">Max heart rate (bpm)</span>
+          <input name="maxHr" className="input" inputMode="numeric" placeholder="e.g. 189" defaultValue={settings.maxHr ?? ""} />
+          <span className="block text-xs" style={{ color: "var(--muted)" }}>Heart-rate zones of imported Zepp workouts are % of this.</span>
+        </label>
         <div className="space-y-2.5">
           <p className="text-xl font-extrabold tracking-tight pt-2">1RM (kg)</p>
           {(Object.keys(ONE_RM_LABELS) as OneRmKey[]).map((k) => (

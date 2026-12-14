@@ -1,16 +1,25 @@
-import { PageHeader, Poster } from "../components/ui";
+import Link from "next/link";
+import { PageHeader, Poster, Toast } from "../components/ui";
+import HeartRatePanel from "../components/HeartRatePanel";
 import { deleteSession, saveMatSession } from "@/lib/actions";
 import { getSessionById, getSettings } from "@/lib/data";
 import { todayISO } from "@/lib/dates";
 import { MAT_TYPES } from "@/lib/program";
-import { cleanNum } from "@/lib/metrics";
+import { cleanNum, heartRateData } from "@/lib/metrics";
 
 export const dynamic = "force-dynamic";
 
-export default async function MatPage({ searchParams }: { searchParams: Promise<{ id?: string }> }) {
-  const { id } = await searchParams;
+const IMPORTED: Record<string, string> = {
+  created: "Imported from Zepp — rate the RPE below",
+  merged: "Heart rate added to the mat session you logged",
+  updated: "Workout updated from Zepp",
+};
+
+export default async function MatPage({ searchParams }: { searchParams: Promise<{ id?: string; imported?: string }> }) {
+  const { id, imported } = await searchParams;
   const [settings, existing] = await Promise.all([getSettings(), id ? getSessionById(id) : Promise.resolve(undefined)]);
   const session = existing?.kind === "mat" ? existing : undefined;
+  const hr = session ? heartRateData(session, settings.maxHr) : null;
 
   return (
     <div className="space-y-7">
@@ -19,11 +28,21 @@ export default async function MatPage({ searchParams }: { searchParams: Promise<
         title={session ? "Edit mat" : "Mat session"}
         badge="🥋 Log it"
         lead="Mat load (RPE × minutes) goes into the weekly review."
+        right={
+          <Link href="/import" className="btn btn-outline btn-sm">
+            ⌚ Import from Zepp
+          </Link>
+        }
       />
+      {imported && IMPORTED[imported] && <Toast text={IMPORTED[imported]} />}
       <div className="grid gap-5 md:grid-cols-[1fr_1.2fr] items-start [&>*]:min-w-0">
+      {hr ? (
+        <HeartRatePanel data={hr} />
+      ) : (
       <div className="card p-2.5 hidden md:block">
         <Poster tone="ink" art="medball" eyebrow="Mat day" title="Rounds count." sub="No-Gi, Gi, wrestling, open mat or drilling — every minute on the mat is training load." height={420} artSize={220} />
       </div>
+      )}
       <div className="space-y-4">
       <form action={saveMatSession} className="card p-5 space-y-4">
         <input type="hidden" name="startDate" value={settings.startDate} />

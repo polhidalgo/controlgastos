@@ -18,13 +18,16 @@ Mobile-first web app to run an 8-week strength & conditioning program for wrestl
 | `/` Today | Week N of 8, today's session from the template (Mon A, Wed B, Fri C, Sat conditioning, Tue/Thu mat), catch-up for missed days |
 | `/session/[week]/[day]` | Logger: traffic light + CMJ + bodyweight, sets (kg / reps / RPE / ✓), target loads from % × 1RM, last time + progression hint, rest timer, notes, session RPE |
 | `/conditioning/[week]` | The week's energy-system session (main / alternative / optional) and its log |
-| `/mat` | Quick mat-session log (type, minutes, RPE) |
+| `/mat` | Quick mat-session log (type, minutes, RPE), with the heart-rate panel for imported workouts |
+| `/import` | Upload a Zepp `.fit` export (mat or conditioning) |
 | `/program`, `/guide` | 8-week overview and the program rules, mesocycles, standards, protocols |
 | `/progress` | e1RM per lift, weekly load (RPE × min), jump contacts vs plan, CMJ and bodyweight |
 | `/review` | Weekly reviews + "Run review now" |
 | `/settings` | Start date, bodyweight and 1RMs |
 
 The program itself is static data in `lib/program-data.json` (392 exercise rows, translated from the original workbook by `scripts/extract_program.py`). Everything logged lives in Postgres.
+
+**Zepp / Amazfit import**: in Zepp a workout can be exported as a `.fit` file. `lib/fit-import.ts` reads it with Garmin's FIT SDK and turns it into one standard record: start, duration, avg/max/min HR, calories, training effect, Zepp load, seconds in HR zones (% of the max HR in Settings), Edwards TRIMP and a 10-second HR series. `lib/workout-import.ts` stores it as a mat session (merging into the hand-logged one of that day if there is exactly one) or as the week's conditioning. Two ways in: the `/import` page, or `POST /api/import` with `Authorization: Bearer $IMPORT_TOKEN` and the raw file as body (options as headers `x-type`, `x-rpe`, `x-target`, `x-notes`) — that's what the iOS Shortcut "Import to S&C" uses from the share sheet. Sessions imported without RPE show a one-tap RPE card on Today.
 
 **Weekly review**: every Sunday 20:00 Brisbane the `weekly-review` schedule calls `GET /api/cron/weekly-review` (protected by `CRON_SECRET`). `lib/review.ts` builds a compact summary of the week (prescription vs logged sets, contacts, traffic lights, CMJ, conditioning, mat load, e1RM trend, next week's plan, last week's recommendations) and sends it to Groq. The result is stored in `weekly_reviews` and shown on `/review`.
 
@@ -37,6 +40,7 @@ The program itself is static data in `lib/program-data.json` (392 exercise rows,
 | `GROQ_REVIEW_MODEL` | Optional: model tried first |
 | `APP_PASSCODE` | Passcode for the login screen (if unset, the app is open) |
 | `CRON_SECRET` | Random string (≥16 chars) Vercel sends to the scheduled route |
+| `IMPORT_TOKEN` | Bearer token for `POST /api/import` (iOS Shortcut) |
 
 ## Local development
 
@@ -46,4 +50,4 @@ cp .env.example .env.local   # fill in the values
 npm run dev
 ```
 
-Schema: `db/migrations/0001_init.sql` (already applied to Neon). `db/schema.ts` mirrors it for Drizzle.
+Schema: `db/migrations/*.sql` (already applied to Neon). `db/schema.ts` mirrors it for Drizzle.

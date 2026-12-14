@@ -1,5 +1,5 @@
-// Mirrors db/migrations/0001_init.sql (the SQL file is the source of truth).
-import { pgTable, uuid, text, numeric, date, timestamp, integer, boolean, primaryKey, unique } from "drizzle-orm/pg-core";
+// Mirrors db/migrations/*.sql (the SQL files are the source of truth).
+import { pgTable, uuid, text, numeric, date, timestamp, integer, boolean, primaryKey, unique, jsonb } from "drizzle-orm/pg-core";
 
 export const settings = pgTable("settings", {
   id: integer("id").primaryKey().default(1),
@@ -10,6 +10,7 @@ export const settings = pgTable("settings", {
   bench1rm: numeric("bench_1rm", { precision: 6, scale: 1 }),
   hangSnatch1rm: numeric("hang_snatch_1rm", { precision: 6, scale: 1 }),
   hangClean1rm: numeric("hang_clean_1rm", { precision: 6, scale: 1 }),
+  maxHr: integer("max_hr"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -31,6 +32,19 @@ export const sessions = pgTable("sessions", {
   notes: text("notes"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   completedAt: timestamp("completed_at", { withTimezone: true }),
+  // Imported heart-rate data (db/migrations/0002_workout_import.sql)
+  source: text("source").$type<"zepp-fit">(),
+  externalId: text("external_id"),
+  device: text("device"),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  minHr: integer("min_hr"),
+  calories: integer("calories"),
+  trainingEffect: numeric("training_effect", { precision: 3, scale: 1 }),
+  anaerobicEffect: numeric("anaerobic_effect", { precision: 3, scale: 1 }),
+  trainingLoad: integer("training_load"),
+  trimp: integer("trimp"),
+  hrZones: jsonb("hr_zones").$type<number[]>(),
+  hrSeries: jsonb("hr_series").$type<[number, number][]>(),
 });
 
 export const setLogs = pgTable(

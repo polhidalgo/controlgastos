@@ -1,0 +1,138 @@
+import "server-only";
+import { and, eq, isNull, sql } from "drizzle-orm";
+import { revalidatePath } from "next/cache";
+import { db } from "@/db";
+import { sessions } from "@/db/schema";
+import { getSettings } from "./data";
+import { programWeek, TIMEZONE } from "./dates";
+import { FitImportError, parseFit, type StandardWorkout } from "./fit-import";
+import { getConditioningWeek, MAT_TYPES, TOTAL_WEEKS } from "./program";
+
+export type ImportOptions = {
+  /** Where the workout goes: a mat session (default) or this week's conditioning. */
+  target?: "mat" | "conditioning-main" | "conditioning-optional";
+  type?: string | null; // mat type (No-Gi, Gi…) or conditioning protocol
+  rpe?: number | null;
+  notes?: string | null;
+};
+
+export type ImportResult = {
+  sessionId: string;
+  kind: "mat" | "conditioning";
+  week: number;
+  action: "created" | "merged" | "updated";
+  summary: string;
+  workout: StandardWorkout;
+};
+
+const brisbaneDate = (d: Date) =>
+  new Intl.DateTimeFormat("en-CA", { timeZone: TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+
+const matType = (t: string | null | undefined) => MAT_TYPES.find((m) => m.toLowerCase() === t?.trim().toLowerCase()) ?? null;
+
+/** Parses a .fit file and stores it as a mat or conditioning session (merging with a hand-logged one when it matches). */
+export async function importWorkout(bytes: Uint8Array, opts: ImportOptions = {}): Promise<ImportResult> {
+  const settings = await getSettings();
+  const w = parseFit(bytes, settings.maxHr);
+  const date = brisbaneDate(w.startedAt);
+  const week = programWeek(settings.startDate, date);
+  const rpe = opts.rpe != null && opts.rpe >= 1 && opts.rpe <= 10 ? String(opts.rpe) : null;
+  const notes = opts.notes?.trim() || null;
+
+  const metrics = {
+    source: "zepp-fit" as const,
+    externalId: w.externalId,
+    device: w.device,
+    startedAt: w.startedAt,
+    date,
+    durationMin: Math.round(w.durationSec / 60),
+    avgHr: w.avgHr,
+    maxHr: w.maxHr,
+    minHr: w.minHr,
+    calories: w.calories,
+    trainingEffect: w.trainingEffect == null ? null : String(w.trainingEffect),
+    anaerobicEffect: w.anaerobicEffect == null ? null : String(w.anaerobicEffect),
+    trainingLoad: w.trainingLoad,
+    trimp: w.trimp,
+    hrZones: w.zones,
+    hrSeries: w.series,
+    status: "completed" as const,
+  };
+
+  let sessionId: string;
+  let action: ImportResult["action"];
+  const target = opts.target ?? "mat";
+
+  // A workout lives in one session only: re-importing it somewhere else would duplicate its load.
+  const [already] = await db.select().from(sessions).where(eq(sessions.externalId, w.externalId));
+  const wanted = target === "mat" ? "mat" : `conditioning ${target === "conditioning-optional" ? "optional" : "main"}`;
+  const current = already ? (already.kind === "mat" ? "mat" : `conditioning ${already.day}`) : null;
+  if (current && current !== wanted) {
+    throw new FitImportError(
+      `This workout is already saved as a ${current} session (${already!.date}). Delete that session first to import it as ${wanted}.`,
+    );
+  }
+
+  if (target === "mat") {
+    const protocol = matType(opts.type);
+    const byExternal = already;
+    const manual = byExternal
+      ? []
+      : await db
+          .select()
+          .from(sessions)
+          .where(and(eq(sessions.kind, "mat"), eq(sessions.date, date), isNull(sessions.externalId)));
+    // Merge into the hand-logged mat session of that day, but only when it's unambiguous.
+    const existing = byExternal ?? (manual.length === 1 ? manual[0] : undefined);
+    const set = {
+      ...metrics,
+      week,
+      kind: "mat" as const,
+      protocol: protocol ?? existing?.protocol ?? "No-Gi",
+      sessionRpe: rpe ?? existing?.sessionRpe ?? null,
+      notes: notes ?? existing?.notes ?? null,
+      completedAt: existing?.completedAt ?? new Date(),
+    };
+    if (existing) {
+      await db.update(sessions).set(set).where(eq(sessions.id, existing.id));
+      sessionId = existing.id;
+      action = byExternal ? "updated" : "merged";
+    } else {
+      const [row] = await db.insert(sessions).values(set).returning({ id: sessions.id });
+      sessionId = row.id;
+      action = "created";
+    }
+  } else {
+    if (week < 1 || week > TOTAL_WEEKS) throw new Error(`That workout is outside the 8-week program (week ${week}).`);
+    const day = target === "conditioning-optional" ? "optional" : "main";
+    const plan = getConditioningWeek(week);
+    const set = {
+      ...metrics,
+      protocol: opts.type?.trim() || (day === "main" ? plan?.main : plan?.optional) || null,
+      sessionRpe: rpe,
+      notes,
+      completedAt: new Date(),
+    };
+    const [row] = await db
+      .insert(sessions)
+      .values({ kind: "conditioning", week, day, ...set })
+      .onConflictDoUpdate({
+        target: [sessions.kind, sessions.week, sessions.day],
+        targetWhere: sql`kind IN ('strength', 'conditioning')`,
+        set: { ...set, sessionRpe: rpe ?? sql`${sessions.sessionRpe}`, notes: notes ?? sql`${sessions.notes}` },
+      })
+      .returning({ id: sessions.id, action: sql<boolean>`(xmax = 0)` });
+    sessionId = row.id;
+    action = row.action ? "created" : "updated";
+  }
+
+  revalidatePath("/", "layout");
+  const [saved] = await db.select().from(sessions).where(eq(sessions.id, sessionId));
+  const parts = [
+    saved.kind === "mat" ? saved.protocol : `Conditioning (${saved.day})`,
+    `${saved.durationMin} min`,
+    w.avgHr ? `avg ${w.avgHr} / max ${w.maxHr} bpm` : null,
+    saved.sessionRpe ? `RPE ${Number(saved.sessionRpe)}` : "rate RPE in the app",
+  ].filter(Boolean);
+  return { sessionId, kind: saved.kind as "mat" | "conditioning", week, action, summary: parts.join(" · "), workout: w };
+}

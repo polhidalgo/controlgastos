@@ -7,6 +7,8 @@ import type { OneRmKey } from "./program";
 export type AppSettings = {
   startDate: string;
   bodyweight: number | null;
+  /** Max heart rate used for the HR zones of imported workouts. */
+  maxHr: number | null;
   oneRms: Record<OneRmKey, number | null>;
 };
 
@@ -17,6 +19,7 @@ export async function getSettings(): Promise<AppSettings> {
   return {
     startDate: row?.startDate ?? "2026-12-14",
     bodyweight: num(row?.bodyweight),
+    maxHr: row?.maxHr ?? null,
     oneRms: {
       squat: num(row?.squat1rm),
       deadlift: num(row?.deadlift1rm),

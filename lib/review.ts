@@ -4,6 +4,7 @@ import { weeklyReviews } from "@/db/schema";
 import { getAllSessions, getAllSetLogs, getReview, getSettings } from "./data";
 import { prettyDate, weekStartDate } from "./dates";
 import { completeWithFallback } from "./groq";
+import { hardMinutes } from "./fit-import";
 import { cleanNum, contactsDone, e1rm, exerciseByKey, fmtKg, repCount, tonnage, type LoggedSet } from "./metrics";
 import {
   getConditioningWeek,
@@ -26,6 +27,7 @@ Program rules you must apply:
 - Jumps: stop a set when technique drops; if CMJ falls for several sessions in a row, cut contacts.
 - Grip and neck work always last. Conditioning after lifting or on another day, no finishers; if the mat week was hard, the optional conditioning becomes rest.
 - Sessions should last 60–70 min; if short on time, accessories go to 1–2 sets.
+- Mat and conditioning sessions imported from his Amazfit (Zepp) include heart rate: zones are % of his max HR (Z4–Z5 = ≥ 80 %) and TRIMP is Edwards' (minutes × zone). Use them to judge real intensity against the RPE he gave and against the planned energy system, and say when they disagree.
 
 Write a detailed weekly analysis in English, in Markdown, using exactly these sections:
 ## Summary
@@ -64,6 +66,17 @@ function formatSets(sets: LoggedSet[]): string {
     else parts.push({ text, n: 1 });
   }
   return parts.map((p) => (p.n > 1 ? `${p.n}× ${p.text}` : p.text)).join(", ");
+}
+
+/** Heart-rate extras of a Zepp-imported session: time ≥ 80 % max HR, TRIMP, training effect. */
+function hrDetail(s: { source: string | null; hrZones: number[] | null; trimp: number | null; trainingEffect: string | null; anaerobicEffect: string | null }) {
+  if (!s.source) return "";
+  const parts = [
+    s.hrZones ? `${hardMinutes(s.hrZones)} min in Z4–Z5, ${Math.round((s.hrZones[0] ?? 0) / 60)} min below Z1` : null,
+    s.trimp != null ? `TRIMP ${s.trimp}` : null,
+    s.trainingEffect != null ? `training effect ${Number(s.trainingEffect)} aerobic / ${s.anaerobicEffect != null ? Number(s.anaerobicEffect) : "?"} anaerobic` : null,
+  ].filter(Boolean);
+  return parts.length ? ` · ${parts.join(" · ")} (Zepp heart rate)` : "";
 }
 
 /** Builds the compact text the agent reads for one program week. */
@@ -129,7 +142,7 @@ export async function buildWeekSummary(week: number): Promise<string> {
     const s = weekSessions.find((x) => x.kind === "conditioning" && x.day === day);
     lines.push(
       s
-        ? `- ${day}: ${prettyDate(s.date)} · "${s.protocol ?? "?"}" · ${s.durationMin ?? "?"} min · avg HR ${s.avgHr ?? "?"} · max HR ${s.maxHr ?? "?"} · RPE ${cleanNum(s.sessionRpe) ?? "?"}${s.notes ? ` · notes: ${s.notes}` : ""}`
+        ? `- ${day}: ${prettyDate(s.date)} · "${s.protocol ?? "?"}" · ${s.durationMin ?? "?"} min · avg HR ${s.avgHr ?? "?"} · max HR ${s.maxHr ?? "?"} · RPE ${cleanNum(s.sessionRpe) ?? "?"}${hrDetail(s)}${s.notes ? ` · notes: ${s.notes}` : ""}`
         : `- ${day}: not done`,
     );
   }
@@ -139,8 +152,10 @@ export async function buildWeekSummary(week: number): Promise<string> {
   const matLoad = mats.reduce((sum, s) => sum + (Number(s.sessionRpe) || 0) * (s.durationMin ?? 0), 0);
   lines.push(`\n## Mat training (${mats.length} sessions logged, load ${matLoad} AU = RPE × min)`);
   for (const s of mats) {
-    lines.push(`- ${prettyDate(s.date)} · ${s.protocol ?? "mat"} · ${s.durationMin ?? "?"} min · RPE ${cleanNum(s.sessionRpe) ?? "?"}${s.notes ? ` · ${s.notes}` : ""}`);
+    lines.push(`- ${prettyDate(s.date)} · ${s.protocol ?? "mat"} · ${s.durationMin ?? "?"} min · RPE ${cleanNum(s.sessionRpe) ?? "?"}${s.avgHr ? ` · avg HR ${s.avgHr} · max HR ${s.maxHr}` : ""}${hrDetail(s)}${s.notes ? ` · ${s.notes}` : ""}`);
   }
+  const matTrimp = mats.reduce((sum, s) => sum + (s.trimp ?? 0), 0);
+  if (matTrimp) lines.push(`Mat TRIMP (from heart rate): ${matTrimp}.`);
   lines.push(`Strength session load: ${strengthLoad} AU.`);
 
   // Trends across the program

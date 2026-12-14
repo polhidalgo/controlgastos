@@ -6,7 +6,8 @@ import { todayISO, weekDayDate } from "@/lib/dates";
 import { CONDITIONING_NOTES, getConditioningWeek, PROTOCOLS, TOTAL_WEEKS } from "@/lib/program";
 import type { Session } from "@/db/schema";
 import VideoLink from "@/app/components/VideoLink";
-import { cleanNum } from "@/lib/metrics";
+import { cleanNum, heartRateData } from "@/lib/metrics";
+import HeartRatePanel from "@/app/components/HeartRatePanel";
 import { Arrow, CheckItem, Chevron, PageHeader, Poster, Toast } from "@/app/components/ui";
 
 export const dynamic = "force-dynamic";
@@ -39,7 +40,8 @@ export default async function ConditioningPage({
         badge={`Week ${week}`}
         lead={`${c.system} — after lifting or on Saturday, never before strength.`}
         right={
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
+            <Link href="/import" className="btn btn-outline btn-sm">⌚ Import from Zepp</Link>
             {week > 1 && <Link href={`/conditioning/${week - 1}`} className="pill"><Arrow dir="left" /> W{week - 1}</Link>}
             {week < TOTAL_WEEKS && <Link href={`/conditioning/${week + 1}`} className="pill">W{week + 1} <Arrow /></Link>}
           </div>
@@ -84,6 +86,10 @@ export default async function ConditioningPage({
       </div>
 
       <div className="grid gap-5 md:grid-cols-2 [&>*]:min-w-0">
+      {[main, optional].map((s) => {
+        const hr = s ? heartRateData(s, settings.maxHr) : null;
+        return hr ? <HeartRatePanel key={s!.id} data={hr} title={`Heart rate · ${s!.day === "optional" ? "optional" : "main"} session`} /> : null;
+      })}
       <LogForm week={week} day="main" title="Log main session" options={[c.main, c.alternative]} session={main} defaultDate={saturday} />
       <LogForm week={week} day="optional" title="Log optional session" options={[c.optional]} session={optional} defaultDate={todayISO()} />
       </div>

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import VideoLink from "@/app/components/VideoLink";
+import CmjVideoSheet from "@/app/components/CmjVideoSheet";
 import { Art, CheckIcon } from "@/app/components/ui";
 import {
   completeSession,
@@ -74,6 +75,7 @@ export default function SessionLogger(props: Props) {
   const [pending, setPending] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [timer, setTimer] = useState<{ endsAt: number; total: number } | null>(null);
+  const [cmjVideo, setCmjVideo] = useState(false);
 
   const readiness = session?.readiness ?? null;
   const groups = useMemo(() => groupBySuperset(props.exercises), [props.exercises]);
@@ -333,6 +335,7 @@ export default function SessionLogger(props: Props) {
               setSession({ ...session, readiness: r });
               track(updateSessionMeta(session.id, { readiness: r }));
             }}
+            onCmj={() => setCmjVideo(true)}
           />
         )}
         {session && (
@@ -354,6 +357,17 @@ export default function SessionLogger(props: Props) {
       </aside>
 
       {timer && <RestTimer timer={timer} onClose={() => setTimer(null)} />}
+      {cmjVideo && session && (
+        <CmjVideoSheet
+          current={session.cmjCm}
+          onClose={() => setCmjVideo(false)}
+          onUse={(cm) => {
+            setSession({ ...session, cmjCm: String(cm) });
+            track(updateSessionMeta(session.id, { cmjCm: cm }));
+            setCmjVideo(false);
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -363,6 +377,7 @@ export default function SessionLogger(props: Props) {
 function StartCard({ defaultBw, onStart, busy }: { defaultBw: number | null; onStart: (r: Readiness, cmj: string, bw: string) => void; busy: boolean }) {
   const [cmj, setCmj] = useState("");
   const [bw, setBw] = useState("");
+  const [cmjVideo, setCmjVideo] = useState(false);
   return (
     <div className="card card-featured p-5 space-y-4 relative overflow-hidden">
       <Art name="kettlebell" className="absolute right-3 top-3 w-16 animate-float pointer-events-none" />
@@ -372,10 +387,15 @@ function StartCard({ defaultBw, onStart, busy }: { defaultBw: number | null; onS
         <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>Pick today's traffic light to start logging.</p>
       </div>
       <div className="grid grid-cols-2 gap-2">
-        <label className="space-y-1">
-          <span className="label">CMJ (cm)</span>
-          <input className="input" inputMode="decimal" placeholder="optional" value={cmj} onChange={(e) => setCmj(e.target.value)} />
-        </label>
+        <div className="space-y-1">
+          <label className="label" htmlFor="cmj-input">CMJ (cm)</label>
+          <div className="flex gap-1.5">
+            <input id="cmj-input" className="input min-w-0" inputMode="decimal" placeholder="optional" value={cmj} onChange={(e) => setCmj(e.target.value)} />
+            <button type="button" onClick={() => setCmjVideo(true)} className="btn btn-outline !px-0 w-11 shrink-0" aria-label="Measure CMJ from a video">
+              📹
+            </button>
+          </div>
+        </div>
         <label className="space-y-1">
           <span className="label">Bodyweight (kg)</span>
           <input className="input" inputMode="decimal" placeholder={defaultBw ? `${defaultBw}` : "optional"} value={bw} onChange={(e) => setBw(e.target.value)} />
@@ -396,6 +416,16 @@ function StartCard({ defaultBw, onStart, busy }: { defaultBw: number | null; onS
           </button>
         ))}
       </div>
+      {cmjVideo && (
+        <CmjVideoSheet
+          current={cmj || null}
+          onClose={() => setCmjVideo(false)}
+          onUse={(cm) => {
+            setCmj(String(cm));
+            setCmjVideo(false);
+          }}
+        />
+      )}
       <ul className="text-xs space-y-1" style={{ color: "var(--muted)" }}>
         {(Object.keys(READINESS_INFO) as Readiness[]).map((r) => (
           <li key={r} className="flex gap-1.5">
@@ -417,6 +447,7 @@ function StatusBar(props: {
   pending: number;
   error: string | null;
   onReadiness: (r: Readiness) => void;
+  onCmj: () => void;
 }) {
   const r = props.session.readiness;
   const pct = Math.min(100, (props.doneSets / Math.max(1, props.totalSets)) * 100);
@@ -435,12 +466,23 @@ function StatusBar(props: {
             />
           ))}
         </div>
+        <div className="flex items-center gap-1.5 min-w-0">
+        <button
+          type="button"
+          onClick={props.onCmj}
+          className="text-[11px] font-bold rounded-full px-2.5 py-1 tabular-nums whitespace-nowrap"
+          style={{ background: "rgba(255,255,255,0.1)" }}
+          aria-label={props.session.cmjCm ? `CMJ ${props.session.cmjCm} cm, measure again` : "Add CMJ"}
+        >
+          📹 {props.session.cmjCm ? `${props.session.cmjCm} cm` : "CMJ"}
+        </button>
         <span
-          className="text-[11px] font-bold rounded-full px-2.5 py-1"
+          className="text-[11px] font-bold rounded-full px-2.5 py-1 truncate"
           style={props.error ? { background: "var(--red)" } : props.session.status === "completed" ? { background: "var(--yellow)", color: "var(--ink)" } : { background: "rgba(255,255,255,0.1)" }}
         >
           {props.error ? `⚠ ${props.error}` : props.pending ? "Saving…" : props.session.status === "completed" ? "✓ Completed" : "Saved"}
         </span>
+        </div>
       </div>
       <div className="flex items-end justify-between">
         <p>

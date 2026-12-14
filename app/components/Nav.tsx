@@ -71,7 +71,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
     <>
       {/* Desktop sidebar */}
       <aside
-        className="hidden md:flex fixed inset-y-0 left-0 z-40 w-[248px] flex-col px-6 pt-8 pb-7"
+        className="hidden lg:flex fixed inset-y-0 left-0 z-40 w-[248px] flex-col px-6 pt-8 pb-7"
         style={{ background: "var(--sidebar)", color: "#fff" }}
       >
         <Link href="/" className="px-2 hover-wobble inline-block self-start">
@@ -110,7 +110,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
       {/* Mobile top bar */}
       <div
-        className="md:hidden sticky top-0 z-40 flex items-center justify-between px-4 pb-2.5"
+        className="lg:hidden sticky top-0 z-40 flex items-center justify-between px-4 pb-2.5"
         style={{ paddingTop: "max(0.7rem, env(safe-area-inset-top))", background: "rgba(247,245,239,0.86)", backdropFilter: "blur(18px)", WebkitBackdropFilter: "blur(18px)" }}
       >
         <Link href="/">
@@ -126,9 +126,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
         </div>
       </div>
 
-      <div className="md:pl-[248px]">
-        <main className="mx-auto max-w-6xl px-4 pt-3 md:px-12 md:pt-14">{children}</main>
-        <footer className="mx-auto max-w-6xl px-4 md:px-12 pt-14 pb-32 md:pb-10">
+      <div className="lg:pl-[248px]">
+        <main className="mx-auto max-w-6xl px-4 pt-3 md:px-8 md:pt-6 lg:px-12 lg:pt-14">{children}</main>
+        <footer className="mx-auto max-w-6xl px-4 md:px-8 lg:px-12 pt-14 pb-32 lg:pb-10">
           <div className="rounded-[2rem] py-10 md:py-14 flex flex-col items-center gap-4 overflow-hidden" style={{ background: "var(--sidebar)" }}>
             <Art name="logo" alt="S&C" className="w-[min(60vw,340px)] hover-wobble" />
             <Link href="/" className="btn btn-yellow btn-sm">Train today</Link>
@@ -137,7 +137,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       </div>
 
       {/* Mobile bottom bar */}
-      <nav className="md:hidden fixed inset-x-3 z-40 rounded-[1.6rem] shadow-2xl" style={{ bottom: "max(0.75rem, env(safe-area-inset-bottom))", background: "var(--sidebar)" }}>
+      <nav className="lg:hidden fixed inset-x-3 md:inset-x-auto md:left-1/2 md:-translate-x-1/2 md:w-[560px] z-40 rounded-[1.6rem] shadow-2xl" style={{ bottom: "max(0.75rem, env(safe-area-inset-bottom))", background: "var(--sidebar)" }}>
         <div className="flex justify-between p-1.5">
           {LINKS.filter((l) => !l.desktopOnly).map((l) => {
             const active = isActive(l.href);

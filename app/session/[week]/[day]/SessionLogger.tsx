@@ -560,7 +560,7 @@ function RestTimer({ timer, onClose }: { timer: { endsAt: number; total: number 
     <button
       type="button"
       onClick={onClose}
-      className="animate-pop fixed left-1/2 -translate-x-1/2 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] md:bottom-8 md:left-[calc(50%+124px)] z-50 rounded-full pl-2 pr-5 py-2 font-bold shadow-2xl flex items-center gap-3"
+      className="animate-pop fixed left-1/2 -translate-x-1/2 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] lg:bottom-8 lg:left-[calc(50%+124px)] z-50 rounded-full pl-2 pr-5 py-2 font-bold shadow-2xl flex items-center gap-3"
       style={{ background: left === 0 ? "var(--yellow)" : "var(--ink)", color: left === 0 ? "var(--ink)" : "#fff" }}
     >
       <span className="relative w-11 h-11 rounded-full flex items-center justify-center" style={{ background: `conic-gradient(var(--yellow) ${(1 - left / timer.total) * 360}deg, rgba(255,255,255,0.15) 0)` }}>

@@ -79,7 +79,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       {saved === "mat" && <Toast text="Mat session saved" />}
 
       {/* Week strip: category-pill row */}
-      <div className="flex flex-col md:flex-row md:items-center gap-3 animate-slide-up min-w-0" style={{ animationDelay: "80ms" }}>
+      <div className="flex flex-col lg:flex-row lg:items-center gap-3 animate-slide-up min-w-0" style={{ animationDelay: "80ms" }}>
         <div className="shrink-0 rounded-full p-1 pr-4 inline-flex items-center gap-3 border-2 self-start" style={{ borderColor: "var(--ink)" }}>
           <span className="rounded-full px-3.5 py-1.5 text-sm font-bold text-white" style={{ background: "var(--ink)" }}>
             Day {Math.min(daysElapsed, TOTAL_WEEKS * 7)}/{TOTAL_WEEKS * 7}
@@ -88,7 +88,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
             <span className="absolute inset-y-0 left-0 rounded-full bar-stripes" style={{ width: `${pct}%`, backgroundColor: "var(--yellow)" }} />
           </span>
         </div>
-        <span className="hidden md:block w-px h-9 shrink-0" style={{ background: "var(--ink)", opacity: 0.6 }} />
+        <span className="hidden lg:block w-px h-9 shrink-0" style={{ background: "var(--ink)", opacity: 0.6 }} />
         <WeekStrip week={week} offset={offset} startDate={settings.startDate} sessions={sessions} />
       </div>
 
@@ -200,7 +200,7 @@ function WeekStrip({ week, offset, startDate, sessions }: { week: number; offset
   });
 
   return (
-    <div className="flex gap-2 overflow-x-auto -mx-4 px-4 md:mx-0 md:px-0 md:flex-wrap pb-1 min-w-0 [scrollbar-width:none]">
+    <div className="flex gap-2 overflow-x-auto -mx-4 px-4 md:-mx-8 md:px-8 lg:mx-0 lg:px-0 lg:flex-wrap pb-1 min-w-0 [scrollbar-width:none]">
       {items.map((it) => {
         const inner = (
           <>

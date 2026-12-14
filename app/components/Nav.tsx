@@ -1,17 +1,21 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { Art, Wordmark } from "./ui";
 
 const ICONS: Record<string, React.ReactNode> = {
   today: (
     <>
-      <rect x="3" y="4" width="18" height="17" rx="2" />
-      <path d="M8 2v4M16 2v4M3 10h18" />
+      <rect x="3" y="4" width="18" height="17" rx="2.5" />
+      <path d="M3 10h18M9 10v11" />
     </>
   ),
   program: (
     <>
-      <path d="M4 6h16M4 12h16M4 18h10" />
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+      <rect x="14" y="14" width="7" height="7" rx="1.5" />
     </>
   ),
   progress: (
@@ -23,6 +27,12 @@ const ICONS: Record<string, React.ReactNode> = {
   review: (
     <>
       <path d="M12 3l1.9 4.6L19 8l-3.7 3.4L16.2 17 12 14.6 7.8 17l.9-5.6L5 8l5.1-.4z" />
+    </>
+  ),
+  guide: (
+    <>
+      <path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2z" />
+      <path d="M4 19V5M8 7h7" />
     </>
   ),
   settings: (
@@ -38,66 +48,111 @@ const LINKS = [
   { href: "/program", label: "Program", icon: "program" },
   { href: "/progress", label: "Progress", icon: "progress" },
   { href: "/review", label: "Review", icon: "review" },
+  { href: "/guide", label: "Guide", icon: "guide", desktopOnly: true },
   { href: "/settings", label: "Settings", icon: "settings" },
 ];
 
-export default function Nav() {
+function Icon({ name, bold }: { name: string; bold?: boolean }) {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={bold ? 2.3 : 1.9} strokeLinecap="round" strokeLinejoin="round">
+      {ICONS[name]}
+    </svg>
+  );
+}
+
+export default function Shell({ children }: { children: React.ReactNode }) {
   const path = usePathname();
-  if (path === "/login") return null;
-  const isActive = (href: string) => (href === "/" ? path === "/" || path.startsWith("/session") : path.startsWith(href));
+  if (path === "/login") return <>{children}</>;
+
+  const isActive = (href: string) =>
+    href === "/" ? path === "/" || path.startsWith("/session") || path.startsWith("/mat") : path.startsWith(href) || (href === "/program" && path.startsWith("/conditioning"));
 
   return (
     <>
-      {/* Mobile bottom bar */}
-      <nav
-        className="fixed bottom-0 inset-x-0 z-40 md:hidden border-t"
-        style={{
-          background: "rgba(14,14,15,0.92)",
-          borderColor: "var(--border)",
-          backdropFilter: "blur(20px)",
-          WebkitBackdropFilter: "blur(20px)",
-          paddingBottom: "env(safe-area-inset-bottom)",
-        }}
+      {/* Desktop sidebar */}
+      <aside
+        className="hidden md:flex fixed inset-y-0 left-0 z-40 w-[248px] flex-col px-6 pt-8 pb-7"
+        style={{ background: "var(--sidebar)", color: "#fff" }}
       >
-        <div className="flex justify-around px-2 pt-2 pb-1.5">
-          {LINKS.map((l) => (
-            <Link
-              key={l.href}
-              href={l.href}
-              className="flex flex-col items-center gap-0.5 px-3 py-1 rounded-xl"
-              style={{ color: isActive(l.href) ? "var(--accent)" : "var(--muted)" }}
-            >
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={isActive(l.href) ? 2.4 : 1.8} strokeLinecap="round" strokeLinejoin="round">
-                {ICONS[l.icon]}
-              </svg>
-              <span className="text-[10px] font-semibold">{l.label}</span>
-            </Link>
-          ))}
-        </div>
-      </nav>
-
-      {/* Desktop top bar */}
-      <nav
-        className="hidden md:flex items-center justify-between px-8 h-14 border-b sticky top-0 z-40"
-        style={{ background: "rgba(14,14,15,0.9)", borderColor: "var(--border)", backdropFilter: "blur(20px)" }}
-      >
-        <Link href="/" className="flex items-center gap-2 font-bold">
-          <span className="w-7 h-7 rounded-lg flex items-center justify-center text-xs text-white" style={{ background: "var(--accent)" }}>
-            S&C
-          </span>
-          Strength & Conditioning
+        <Link href="/" className="px-2 hover-wobble inline-block self-start">
+          <Wordmark tone="light" />
         </Link>
-        <div className="flex gap-1">
-          {LINKS.map((l) => (
-            <Link
-              key={l.href}
-              href={l.href}
-              className="px-3 py-1.5 rounded-lg text-sm font-semibold"
-              style={isActive(l.href) ? { color: "var(--accent)", background: "rgba(249,115,22,0.12)" } : { color: "var(--muted)" }}
-            >
-              {l.label}
-            </Link>
-          ))}
+        <nav className="mt-10 space-y-1">
+          {LINKS.map((l) => {
+            const active = isActive(l.href);
+            return (
+              <Link
+                key={l.href}
+                href={l.href}
+                className="group flex items-center gap-3 rounded-xl px-3 py-2.5 text-[1.05rem] font-bold transition-colors"
+                style={{ color: active ? "#fff" : "rgba(255,255,255,0.72)", background: active ? "rgba(255,255,255,0.08)" : undefined }}
+              >
+                <span className="transition-transform group-hover:-rotate-6 group-hover:scale-110">
+                  <Icon name={l.icon} bold={active} />
+                </span>
+                {l.label}
+                {active && <span className="ml-auto w-1.5 h-1.5 rounded-full" style={{ background: "var(--yellow)" }} />}
+              </Link>
+            );
+          })}
+        </nav>
+
+        <div className="mt-auto space-y-3">
+          <Art name="kettlebell" className="w-20 mx-auto animate-float opacity-95" style={{ ["--r" as string]: "-8deg" }} />
+          <Link href="/mat" className="btn w-full !py-2.5" style={{ border: "2px solid #fff", color: "#fff" }}>
+            Log mat
+          </Link>
+          <Link href="/" className="btn btn-yellow w-full !py-2.5 text-[1.05rem]">
+            Train today
+          </Link>
+        </div>
+      </aside>
+
+      {/* Mobile top bar */}
+      <div
+        className="md:hidden sticky top-0 z-40 flex items-center justify-between px-4 pb-2.5"
+        style={{ paddingTop: "max(0.7rem, env(safe-area-inset-top))", background: "rgba(247,245,239,0.86)", backdropFilter: "blur(18px)", WebkitBackdropFilter: "blur(18px)" }}
+      >
+        <Link href="/">
+          <Wordmark />
+        </Link>
+        <div className="flex items-center gap-2">
+          <Link href="/guide" className="pill !py-1 !px-3 text-xs" data-active={path.startsWith("/guide")}>
+            Guide
+          </Link>
+          <Link href="/mat" className="btn btn-yellow btn-sm">
+            + Mat
+          </Link>
+        </div>
+      </div>
+
+      <div className="md:pl-[248px]">
+        <main className="mx-auto max-w-6xl px-4 pt-3 md:px-12 md:pt-14">{children}</main>
+        <footer className="mx-auto max-w-6xl px-4 md:px-12 pt-14 pb-32 md:pb-10">
+          <div className="rounded-[2rem] py-10 md:py-14 flex flex-col items-center gap-4 overflow-hidden" style={{ background: "var(--sidebar)" }}>
+            <Art name="logo" alt="S&C" className="w-[min(60vw,340px)] hover-wobble" />
+            <Link href="/" className="btn btn-yellow btn-sm">Train today</Link>
+          </div>
+        </footer>
+      </div>
+
+      {/* Mobile bottom bar */}
+      <nav className="md:hidden fixed inset-x-3 z-40 rounded-[1.6rem] shadow-2xl" style={{ bottom: "max(0.75rem, env(safe-area-inset-bottom))", background: "var(--sidebar)" }}>
+        <div className="flex justify-between p-1.5">
+          {LINKS.filter((l) => !l.desktopOnly).map((l) => {
+            const active = isActive(l.href);
+            return (
+              <Link
+                key={l.href}
+                href={l.href}
+                className="flex-1 flex flex-col items-center gap-0.5 rounded-[1.2rem] py-2 transition-all duration-300"
+                style={active ? { background: "var(--yellow)", color: "var(--ink)" } : { color: "rgba(255,255,255,0.7)" }}
+              >
+                <Icon name={l.icon} bold={active} />
+                <span className="text-[10px] font-bold">{l.label}</span>
+              </Link>
+            );
+          })}
         </div>
       </nav>
     </>

@@ -1,9 +1,10 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getLastPerformance, getPlannedSession, getSessionLogs, getSettings } from "@/lib/data";
 import { DAY_INFO, getDayExercises, getWeekMeta, plannedContacts, targetLoad, TOTAL_WEEKS, type StrengthDay } from "@/lib/program";
 import { cleanNum } from "@/lib/metrics";
 import SessionLogger, { type SetState } from "./SessionLogger";
+import Segmented from "@/app/components/Segmented";
+import { PageHeader } from "@/app/components/ui";
 
 export const dynamic = "force-dynamic";
 
@@ -34,28 +35,20 @@ export default async function SessionPage({ params }: { params: Promise<{ week: 
   const targets = Object.fromEntries(exercises.map((e) => [e.key, targetLoad(e, settings.oneRms)]));
 
   return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <Link href="/program" className="text-sm" style={{ color: "var(--muted)" }}>← Program</Link>
-        <div className="flex gap-2 text-sm">
-          {(["A", "B", "C"] as StrengthDay[]).map((x) => (
-            <Link
-              key={x}
-              href={`/session/${week}/${x}`}
-              className="px-2.5 py-1 rounded-lg font-semibold"
-              style={x === day ? { background: "var(--accent)", color: "#fff" } : { background: "var(--surface-2)", color: "var(--muted)" }}
-            >
-              {x}
-            </Link>
-          ))}
-        </div>
-      </div>
-      <div>
-        <h1 className="text-2xl font-bold">Week {week} · Day {day}</h1>
-        <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
-          {getWeekMeta(week)?.meso} · {DAY_INFO[day].focus}
-        </p>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        back={{ href: "/program", label: "Program" }}
+        title={`Day ${day}`}
+        badge={`Week ${week}`}
+        lead={`${getWeekMeta(week)?.meso} · ${DAY_INFO[day].focus}`}
+        right={
+          <Segmented
+            size="lg"
+            active={day}
+            items={(["A", "B", "C"] as StrengthDay[]).map((x) => ({ key: x, label: x, href: `/session/${week}/${x}` }))}
+          />
+        }
+      />
       <SessionLogger
         week={week}
         day={day}

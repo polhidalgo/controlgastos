@@ -3,6 +3,7 @@ import { getAllSessions, getAllSetLogs } from "@/lib/data";
 import { prettyDate } from "@/lib/dates";
 import { cleanNum, contactsDone, e1rm, exerciseByKey, repCount, tonnage, type LoggedSet } from "@/lib/metrics";
 import { isMainLift, TOTAL_WEEKS, WEEKS } from "@/lib/program";
+import { Art, DAY_STYLE, PageHeader, type ArtName } from "../components/ui";
 import ProgressCharts, { type LiftSeries, type WeekPoint, type SessionPoint } from "./ProgressCharts";
 
 export const dynamic = "force-dynamic";
@@ -73,22 +74,19 @@ export default async function ProgressPage() {
   const totalContacts = weeks.reduce((s, w) => s + w.contactsDone, 0);
 
   return (
-    <div className="space-y-4 animate-slide-up">
-      <div>
-        <h1 className="text-2xl font-bold">Progress</h1>
-        <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>Everything logged across the 8 weeks</p>
-      </div>
+    <div className="space-y-7">
+      <PageHeader title="Progress" badge="📈 8 weeks" lead="Everything logged across the block — strength, load, jumps and readiness." />
 
-      <div className="grid grid-cols-3 gap-2">
-        <Stat label="Strength sessions" value={`${completed}/${TOTAL_WEEKS * 3}`} />
-        <Stat label="Avg session RPE" value={avgRpe} />
-        <Stat label="Jump contacts" value={String(totalContacts)} />
+      <div className="grid grid-cols-3 gap-2.5 md:gap-5 stagger">
+        <Stat label="Strength sessions" value={String(completed)} unit={`/${TOTAL_WEEKS * 3}`} art="kettlebell" />
+        <Stat label="Avg session RPE" value={avgRpe} unit="/10" art="sphere" featured />
+        <Stat label="Jump contacts" value={String(totalContacts)} unit="total" art="box" />
       </div>
 
       <ProgressCharts lifts={[...lifts.values()]} weeks={weeks} sessions={perSession} />
 
-      <section className="card p-4">
-        <h2 className="font-bold mb-2">Session log</h2>
+      <section className="card p-5 md:p-6">
+        <h2 className="text-xl font-extrabold tracking-tight mb-2">Session log</h2>
         {sessions.length === 0 && <p className="text-sm" style={{ color: "var(--muted)" }}>Nothing logged yet.</p>}
         <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
           {sessions.map((s) => {
@@ -98,14 +96,24 @@ export default async function ProgressPage() {
               s.kind === "strength" ? `Day ${s.day}` : s.kind === "conditioning" ? `Conditioning (${s.day})` : s.protocol ?? "Mat";
             return (
               <li key={s.id} style={{ borderColor: "var(--border)" }}>
-                <Link href={href} className="flex items-center justify-between py-2.5 text-sm">
-                  <span>
-                    <b>{title}</b>
-                    <span style={{ color: "var(--muted)" }}> · W{s.week} · {prettyDate(s.date)}</span>
+                <Link href={href} className="group flex items-center justify-between gap-3 py-3 text-sm">
+                  <span className="flex items-center gap-3 min-w-0">
+                    <Art name={s.kind === "strength" ? DAY_STYLE[(s.day ?? "A") as "A"].art : s.kind === "conditioning" ? "coil" : "medball"} className="w-9 h-9 object-contain shrink-0 transition-transform group-hover:-rotate-12 group-hover:scale-110" />
+                    <span className="min-w-0 truncate">
+                      <b>{title}</b>
+                      <span style={{ color: "var(--muted)" }}> · W{s.week} · {prettyDate(s.date)}</span>
+                    </span>
                   </span>
-                  <span className="text-xs" style={{ color: s.status === "completed" ? "var(--green)" : "var(--amber)" }}>
-                    {s.sessionRpe ? `RPE ${cleanNum(s.sessionRpe)}` : ""}
-                    {s.durationMin ? ` · ${s.durationMin}′` : ""} {s.status === "completed" ? "✓" : "●"}
+                  <span className="flex items-center gap-2 shrink-0 text-xs font-bold">
+                    <span style={{ color: "var(--muted)" }}>
+                      {s.sessionRpe ? `RPE ${cleanNum(s.sessionRpe)}` : ""}
+                      {s.durationMin ? ` · ${s.durationMin}′` : ""}
+                    </span>
+                    {s.status === "completed" ? (
+                      <span className="badge-new" style={{ background: "var(--ink)" }}>Done</span>
+                    ) : (
+                      <span className="badge-yellow">Open</span>
+                    )}
                   </span>
                 </Link>
               </li>
@@ -117,11 +125,15 @@ export default async function ProgressPage() {
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+function Stat({ label, value, unit, art, featured }: { label: string; value: string; unit: string; art: ArtName; featured?: boolean }) {
   return (
-    <div className="card p-3">
-      <p className="text-xl font-bold tabular-nums">{value}</p>
-      <p className="text-[11px] mt-0.5" style={{ color: "var(--muted)" }}>{label}</p>
+    <div className={`card card-hover p-3.5 md:p-6 relative overflow-hidden ${featured ? "card-featured" : ""}`}>
+      <Art name={art} className="absolute -right-3 -top-3 w-14 md:w-24 opacity-90 rotate-12" />
+      <p className="text-xs md:text-sm font-bold relative" style={{ color: "var(--muted)" }}>{label}</p>
+      <p className="mt-3 md:mt-6 relative">
+        <span className="text-3xl md:text-5xl font-extrabold tabular-nums tracking-tight">{value}</span>
+        <span className="text-xs md:text-sm font-bold"> {unit}</span>
+      </p>
     </div>
   );
 }

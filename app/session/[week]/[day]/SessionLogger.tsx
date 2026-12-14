@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import VideoLink from "@/app/components/VideoLink";
+import { Art, CheckIcon } from "@/app/components/ui";
 import {
   completeSession,
   deleteSession,
@@ -166,176 +167,191 @@ export default function SessionLogger(props: Props) {
   }, 0);
 
   return (
-    <div className="space-y-4">
-      {!session ? (
-        <StartCard defaultBw={props.defaultBodyweight} onStart={start} busy={pending > 0} />
-      ) : (
-        <StatusBar
-          session={session}
-          doneSets={doneSets}
-          totalSets={totalSets}
-          contacts={contacts}
-          plannedContacts={props.plannedContacts}
-          pending={pending}
-          error={error}
-          onReadiness={(r) => {
-            setSession({ ...session, readiness: r });
-            track(updateSessionMeta(session.id, { readiness: r }));
-          }}
-        />
-      )}
-
-      {readiness && readiness !== "green" && (
-        <div className="rounded-xl px-3 py-2 text-sm" style={{ background: `${READINESS_INFO[readiness].color}1f`, color: READINESS_INFO[readiness].color }}>
-          <b>{READINESS_INFO[readiness].label} day:</b> {READINESS_INFO[readiness].rule}
-        </div>
-      )}
-
-      {groups.map((g) => (
-        <section key={g.group} className="card overflow-hidden">
-          <div className="px-4 pt-3 pb-1 flex items-center justify-between">
-            <p className="label">{g.block}</p>
-            {g.items.length > 1 && g.group !== "warm-up" && <span className="chip">Superset</span>}
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] items-start">
+      <div className="space-y-5 min-w-0 order-2 lg:order-1">
+        {readiness && readiness !== "green" && (
+          <div className="animate-pop rounded-2xl px-4 py-3 text-sm font-semibold flex items-center gap-3 border-2" style={{ borderColor: READINESS_INFO[readiness].color, background: `${READINESS_INFO[readiness].color}14` }}>
+            <span className="w-3 h-3 rounded-full shrink-0" style={{ background: READINESS_INFO[readiness].color }} />
+            <span><b>{READINESS_INFO[readiness].label} day:</b> {READINESS_INFO[readiness].rule}</span>
           </div>
-          <div className="divide-y" style={{ borderColor: "var(--border)" }}>
-            {g.items.map((ex) => {
-              const adj = adjustForReadiness(ex, readiness);
-              const target = props.targets[ex.key];
-              const last = props.lastPerf[ex.name];
-              const isWarmup = ex.block === WARMUP_BLOCK;
-              const n = setCount(ex);
-              return (
-                <div key={ex.key} className="px-4 py-3 space-y-2" style={{ opacity: adj.skipped ? 0.45 : 1, borderColor: "var(--border)" }}>
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <p className="font-semibold leading-snug">
-                        <span className="text-xs mr-1.5" style={{ color: "var(--muted)" }}>{ex.order}</span>
-                        {ex.name}
-                      </p>
-                      <div className="flex flex-wrap gap-1.5 mt-1.5">
-                        <span className="chip" style={{ color: "var(--text)" }}>
-                          {adj.sets !== ex.sets ? `${adj.sets} (${ex.setsLabel})` : ex.setsLabel} × {ex.reps}
-                        </span>
-                        <span className="chip">{ex.intensity}</span>
-                        {target != null && (
-                          <span className="chip" style={{ color: "var(--accent)" }}>
-                            {target} kg · {Math.round((ex.pct ?? 0) * 1000) / 10}%
-                          </span>
-                        )}
-                        {ex.rest && <span className="chip">⏱ {ex.rest}</span>}
-                        {adj.note && <span className="chip" style={{ color: "var(--amber)" }}>{adj.note}</span>}
-                      </div>
-                    </div>
-                    <VideoLink url={ex.video} />
-                  </div>
-                  {ex.notes && <p className="text-xs" style={{ color: "var(--muted)" }}>{ex.notes}</p>}
-                  {last && !isWarmup && <LastLine last={last} />}
+        )}
 
-                  {session && !isWarmup && (
-                    <div className="space-y-1.5 pt-1">
-                      <div className="grid grid-cols-[1.5rem_1fr_1fr_4rem_2.75rem] gap-1.5 text-[10px] font-semibold uppercase" style={{ color: "var(--muted)" }}>
-                        <span>#</span>
-                        <span>{tracksLoad(ex) ? "kg" : ""}</span>
-                        <span>Reps</span>
-                        <span>RPE</span>
-                        <span />
-                      </div>
-                      {Array.from({ length: n }, (_, i) => i + 1).map((setNo) => {
-                        const s = sets[`${ex.key}#${setNo}`] ?? EMPTY;
-                        return (
-                          <div key={setNo} className="grid grid-cols-[1.5rem_1fr_1fr_4rem_2.75rem] gap-1.5 items-center">
-                            <span className="text-sm font-semibold" style={{ color: "var(--muted)" }}>{setNo}</span>
-                            {tracksLoad(ex) ? (
-                              <input
-                                className="input !py-2 !px-2 text-center"
-                                inputMode="decimal"
-                                placeholder={placeholderWeight(ex, setNo)}
-                                value={s.weightKg}
-                                onChange={(e) => update(ex, setNo, { weightKg: e.target.value })}
-                                onBlur={() => persist(ex, setNo, sets[`${ex.key}#${setNo}`] ?? EMPTY)}
-                              />
-                            ) : (
-                              <span />
+        <div className="space-y-5 stagger">
+          {groups.map((g) => (
+            <section key={g.group} className="card overflow-hidden">
+              <div className="px-5 pt-4 pb-1 flex items-center justify-between gap-2">
+                <p className="text-lg font-extrabold tracking-tight">{g.block}</p>
+                {g.items.length > 1 && g.group !== "warm-up" && <span className="badge-new">Superset</span>}
+              </div>
+              <div>
+                {g.items.map((ex, idx) => {
+                  const adj = adjustForReadiness(ex, readiness);
+                  const target = props.targets[ex.key];
+                  const last = props.lastPerf[ex.name];
+                  const isWarmup = ex.block === WARMUP_BLOCK;
+                  const n = setCount(ex);
+                  return (
+                    <div key={ex.key} className={`px-5 py-4 space-y-2.5 ${idx > 0 ? "border-t" : ""}`} style={{ opacity: adj.skipped ? 0.4 : 1, borderColor: "var(--border)" }}>
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-bold text-[1.05rem] leading-snug">
+                            <span className="inline-flex items-center justify-center min-w-7 h-6 px-1.5 mr-2 rounded-md text-xs font-extrabold align-[2px]" style={{ background: "var(--surface-2)" }}>{ex.order}</span>
+                            {ex.name}
+                          </p>
+                          <div className="flex flex-wrap gap-1.5 mt-2">
+                            <span className="chip" style={{ background: "var(--ink)", color: "#fff" }}>
+                              {adj.sets !== ex.sets ? `${adj.sets} (${ex.setsLabel})` : ex.setsLabel} × {ex.reps}
+                            </span>
+                            <span className="chip">{ex.intensity}</span>
+                            {target != null && (
+                              <span className="chip" style={{ background: "var(--yellow)", color: "var(--ink)" }}>
+                                {target} kg · {Math.round((ex.pct ?? 0) * 1000) / 10}%
+                              </span>
                             )}
-                            <input
-                              className="input !py-2 !px-2 text-center"
-                              placeholder={defaultReps(ex.reps)}
-                              value={s.reps}
-                              onChange={(e) => update(ex, setNo, { reps: e.target.value })}
-                              onBlur={() => persist(ex, setNo, sets[`${ex.key}#${setNo}`] ?? EMPTY)}
-                            />
-                            <input
-                              className="input !py-2 !px-1 text-center"
-                              inputMode="decimal"
-                              placeholder="–"
-                              value={s.rpe}
-                              onChange={(e) => update(ex, setNo, { rpe: e.target.value })}
-                              onBlur={() => persist(ex, setNo, sets[`${ex.key}#${setNo}`] ?? EMPTY)}
-                            />
-                            <button
-                              type="button"
-                              onClick={() => toggleDone(ex, setNo)}
-                              className="h-10 rounded-xl flex items-center justify-center font-bold transition-colors"
-                              style={s.done ? { background: "var(--green)", color: "#052e12" } : { background: "var(--surface-2)", border: "1px solid var(--border)", color: "var(--muted)" }}
-                              aria-label={s.done ? "Mark set not done" : "Mark set done"}
-                            >
-                              ✓
+                            {ex.rest && <span className="chip">⏱ {ex.rest}</span>}
+                            {adj.note && <span className="chip" style={{ color: "var(--amber)", background: "#fdf0d9" }}>{adj.note}</span>}
+                          </div>
+                        </div>
+                        <VideoLink url={ex.video} />
+                      </div>
+                      {ex.notes && <p className="text-sm" style={{ color: "var(--muted)" }}>{ex.notes}</p>}
+                      {last && !isWarmup && <LastLine last={last} />}
+
+                      {session && !isWarmup && (
+                        <div className="space-y-1.5 pt-1">
+                          <div className="grid grid-cols-[1.75rem_1fr_1fr_4rem_2.75rem] gap-2 text-[11px] font-bold" style={{ color: "var(--muted)" }}>
+                            <span>Set</span>
+                            <span className="text-center">{tracksLoad(ex) ? "kg" : ""}</span>
+                            <span className="text-center">Reps</span>
+                            <span className="text-center">RPE</span>
+                            <span />
+                          </div>
+                          {Array.from({ length: n }, (_, i) => i + 1).map((setNo) => {
+                            const s = sets[`${ex.key}#${setNo}`] ?? EMPTY;
+                            return (
+                              <div key={setNo} className="grid grid-cols-[1.75rem_1fr_1fr_4rem_2.75rem] gap-2 items-center rounded-2xl transition-colors" style={s.done ? { background: "var(--yellow-soft)" } : undefined}>
+                                <span className="text-sm font-extrabold text-center">{setNo}</span>
+                                {tracksLoad(ex) ? (
+                                  <input
+                                    className="input !py-2 !px-2 text-center"
+                                    inputMode="decimal"
+                                    placeholder={placeholderWeight(ex, setNo)}
+                                    value={s.weightKg}
+                                    onChange={(e) => update(ex, setNo, { weightKg: e.target.value })}
+                                    onBlur={() => persist(ex, setNo, sets[`${ex.key}#${setNo}`] ?? EMPTY)}
+                                  />
+                                ) : (
+                                  <span />
+                                )}
+                                <input
+                                  className="input !py-2 !px-2 text-center"
+                                  placeholder={defaultReps(ex.reps)}
+                                  value={s.reps}
+                                  onChange={(e) => update(ex, setNo, { reps: e.target.value })}
+                                  onBlur={() => persist(ex, setNo, sets[`${ex.key}#${setNo}`] ?? EMPTY)}
+                                />
+                                <input
+                                  className="input !py-2 !px-1 text-center"
+                                  inputMode="decimal"
+                                  placeholder="–"
+                                  value={s.rpe}
+                                  onChange={(e) => update(ex, setNo, { rpe: e.target.value })}
+                                  onBlur={() => persist(ex, setNo, sets[`${ex.key}#${setNo}`] ?? EMPTY)}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => toggleDone(ex, setNo)}
+                                  className="h-10 w-10 justify-self-end rounded-full flex items-center justify-center border-2 transition-all active:scale-90"
+                                  style={s.done ? { background: "var(--ink)", borderColor: "var(--ink)", color: "var(--yellow)" } : { borderColor: "var(--ink)", color: "transparent" }}
+                                  aria-label={s.done ? "Mark set not done" : "Mark set done"}
+                                >
+                                  <span key={String(s.done)} className={s.done ? "animate-check" : ""}>
+                                    <CheckIcon size={16} />
+                                  </span>
+                                </button>
+                              </div>
+                            );
+                          })}
+                          <div className="flex items-center gap-2 pt-2">
+                            <button type="button" className="pill !py-1 !px-3 text-xs" onClick={() => setExtraSets((p) => ({ ...p, [ex.key]: (p[ex.key] ?? 0) + 1 }))}>
+                              + Set
+                            </button>
+                            <button type="button" className="pill !py-1 !px-3 text-xs" data-active={Boolean(notes[ex.key])} onClick={() => setOpenNotes((p) => ({ ...p, [ex.key]: !p[ex.key] }))}>
+                              {notes[ex.key] ? "✎ Note" : "+ Note"}
                             </button>
                           </div>
-                        );
-                      })}
-                      <div className="flex items-center gap-3 pt-1">
-                        <button type="button" className="text-xs font-semibold" style={{ color: "var(--muted)" }} onClick={() => setExtraSets((p) => ({ ...p, [ex.key]: (p[ex.key] ?? 0) + 1 }))}>
-                          + Set
+                          {(openNotes[ex.key] || notes[ex.key]) && (
+                            <textarea
+                              className="input text-sm animate-pop"
+                              rows={2}
+                              placeholder="How did it feel? Technique, pain, straps…"
+                              value={notes[ex.key] ?? ""}
+                              onChange={(e) => setNotes((p) => ({ ...p, [ex.key]: e.target.value }))}
+                              onBlur={(e) => session && track(saveExerciseNote(session.id, ex.key, e.target.value))}
+                            />
+                          )}
+                        </div>
+                      )}
+
+                      {session && isWarmup && (
+                        <button
+                          type="button"
+                          onClick={() => toggleDone(ex, 1)}
+                          className={`btn btn-sm w-full ${sets[`${ex.key}#1`]?.done ? "btn-primary" : "btn-outline"}`}
+                        >
+                          {sets[`${ex.key}#1`]?.done ? (
+                            <>
+                              <span className="animate-check" style={{ color: "var(--yellow)" }}><CheckIcon /></span> Done
+                            </>
+                          ) : (
+                            `Mark done · ${ex.reps}`
+                          )}
                         </button>
-                        <button type="button" className="text-xs font-semibold" style={{ color: notes[ex.key] ? "var(--accent)" : "var(--muted)" }} onClick={() => setOpenNotes((p) => ({ ...p, [ex.key]: !p[ex.key] }))}>
-                          {notes[ex.key] ? "✎ Note" : "+ Note"}
-                        </button>
-                      </div>
-                      {(openNotes[ex.key] || notes[ex.key]) && (
-                        <textarea
-                          className="input text-sm"
-                          rows={2}
-                          placeholder="How did it feel? Technique, pain, straps…"
-                          value={notes[ex.key] ?? ""}
-                          onChange={(e) => setNotes((p) => ({ ...p, [ex.key]: e.target.value }))}
-                          onBlur={(e) => session && track(saveExerciseNote(session.id, ex.key, e.target.value))}
-                        />
                       )}
                     </div>
-                  )}
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      </div>
 
-                  {session && isWarmup && (
-                    <button
-                      type="button"
-                      onClick={() => toggleDone(ex, 1)}
-                      className="btn w-full !py-2 text-sm"
-                      style={sets[`${ex.key}#1`]?.done ? { background: "rgba(34,197,94,0.15)", color: "var(--green)" } : { background: "var(--surface-2)", color: "var(--muted)" }}
-                    >
-                      {sets[`${ex.key}#1`]?.done ? "✓ Done" : `Mark done · ${ex.reps}`}
-                    </button>
-                  )}
-                </div>
-              );
-            })}
+      <aside className="space-y-5 order-1 lg:order-2 lg:sticky lg:top-8 contents lg:block">
+        {!session ? (
+          <StartCard defaultBw={props.defaultBodyweight} onStart={start} busy={pending > 0} />
+        ) : (
+          <StatusBar
+            session={session}
+            doneSets={doneSets}
+            totalSets={totalSets}
+            contacts={contacts}
+            plannedContacts={props.plannedContacts}
+            pending={pending}
+            error={error}
+            onReadiness={(r) => {
+              setSession({ ...session, readiness: r });
+              track(updateSessionMeta(session.id, { readiness: r }));
+            }}
+          />
+        )}
+        {session && (
+          <div className="order-3 lg:order-none">
+            <FinishCard
+              session={session}
+              onFinish={(input) =>
+                track(
+                  completeSession(session.id, input).then(() => {
+                    setSession({ ...session, status: "completed" });
+                    router.push("/");
+                  }),
+                )
+              }
+              onDelete={() => track(deleteSession(session.id, `/session/${props.week}/${props.day}`))}
+            />
           </div>
-        </section>
-      ))}
-
-      {session && (
-        <FinishCard
-          session={session}
-          onFinish={(input) =>
-            track(
-              completeSession(session.id, input).then(() => {
-                setSession({ ...session, status: "completed" });
-                router.push("/");
-              }),
-            )
-          }
-          onDelete={() => track(deleteSession(session.id, `/session/${props.week}/${props.day}`))}
-        />
-      )}
+        )}
+      </aside>
 
       {timer && <RestTimer timer={timer} onClose={() => setTimer(null)} />}
     </div>
@@ -348,10 +364,12 @@ function StartCard({ defaultBw, onStart, busy }: { defaultBw: number | null; onS
   const [cmj, setCmj] = useState("");
   const [bw, setBw] = useState("");
   return (
-    <div className="card p-4 space-y-3">
-      <div>
-        <p className="font-semibold">How did the 3 nasal minutes feel?</p>
-        <p className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>Pick today's traffic light to start logging.</p>
+    <div className="card card-featured p-5 space-y-4 relative overflow-hidden">
+      <Art name="kettlebell" className="absolute right-3 top-3 w-16 animate-float pointer-events-none" />
+      <div className="pr-16">
+        <span className="badge-yellow">Step 1</span>
+        <p className="text-xl font-extrabold tracking-tight mt-2 leading-tight">How did the 3 nasal minutes feel?</p>
+        <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>Pick today's traffic light to start logging.</p>
       </div>
       <div className="grid grid-cols-2 gap-2">
         <label className="space-y-1">
@@ -360,7 +378,7 @@ function StartCard({ defaultBw, onStart, busy }: { defaultBw: number | null; onS
         </label>
         <label className="space-y-1">
           <span className="label">Bodyweight (kg)</span>
-          <input className="input" inputMode="decimal" placeholder={defaultBw ? `${defaultBw} (optional)` : "optional"} value={bw} onChange={(e) => setBw(e.target.value)} />
+          <input className="input" inputMode="decimal" placeholder={defaultBw ? `${defaultBw}` : "optional"} value={bw} onChange={(e) => setBw(e.target.value)} />
         </label>
       </div>
       <div className="grid grid-cols-3 gap-2">
@@ -370,18 +388,19 @@ function StartCard({ defaultBw, onStart, busy }: { defaultBw: number | null; onS
             type="button"
             disabled={busy}
             onClick={() => onStart(r, cmj, bw)}
-            className="btn flex-col !gap-0.5 !py-3"
-            style={{ background: `${READINESS_INFO[r].color}22`, color: READINESS_INFO[r].color, border: `1px solid ${READINESS_INFO[r].color}55` }}
+            className="btn flex-col !gap-1.5 !py-3 !rounded-2xl border-2 hover:!bg-[var(--ink)] hover:!text-white"
+            style={{ borderColor: "var(--ink)", color: "var(--ink)" }}
           >
-            <span className="text-base">●</span>
+            <span className="w-5 h-5 rounded-full border-2 border-[var(--ink)]" style={{ background: READINESS_INFO[r].color }} />
             <span className="text-sm">{READINESS_INFO[r].label}</span>
           </button>
         ))}
       </div>
-      <ul className="text-xs space-y-0.5" style={{ color: "var(--muted)" }}>
+      <ul className="text-xs space-y-1" style={{ color: "var(--muted)" }}>
         {(Object.keys(READINESS_INFO) as Readiness[]).map((r) => (
-          <li key={r}>
-            <b style={{ color: READINESS_INFO[r].color }}>{READINESS_INFO[r].label}:</b> {READINESS_INFO[r].rule}
+          <li key={r} className="flex gap-1.5">
+            <span className="w-2 h-2 rounded-full mt-1 shrink-0" style={{ background: READINESS_INFO[r].color }} />
+            <span><b style={{ color: "var(--ink)" }}>{READINESS_INFO[r].label}:</b> {READINESS_INFO[r].rule}</span>
           </li>
         ))}
       </ul>
@@ -400,32 +419,41 @@ function StatusBar(props: {
   onReadiness: (r: Readiness) => void;
 }) {
   const r = props.session.readiness;
+  const pct = Math.min(100, (props.doneSets / Math.max(1, props.totalSets)) * 100);
   return (
-    <div className="card p-3 sticky top-2 md:top-16 z-30 space-y-2" style={{ background: "rgba(24,24,26,0.96)", backdropFilter: "blur(16px)" }}>
+    <div className="sticky top-[4.1rem] lg:static z-30 rounded-[1.4rem] p-4 space-y-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,0.6)]" style={{ background: "var(--sidebar)", color: "#fff" }}>
       <div className="flex items-center justify-between gap-2">
-        <div className="flex gap-1.5">
+        <div className="flex gap-1.5 rounded-full p-1" style={{ background: "rgba(255,255,255,0.08)" }}>
           {(Object.keys(READINESS_INFO) as Readiness[]).map((x) => (
             <button
               key={x}
               type="button"
               onClick={() => props.onReadiness(x)}
-              className="w-7 h-7 rounded-full border-2"
-              style={{ background: r === x ? READINESS_INFO[x].color : "transparent", borderColor: READINESS_INFO[x].color }}
+              className="w-7 h-7 rounded-full border-2 transition-transform active:scale-90"
+              style={{ background: r === x ? READINESS_INFO[x].color : "transparent", borderColor: READINESS_INFO[x].color, transform: r === x ? "scale(1.08)" : undefined }}
               aria-label={`Traffic light ${x}`}
             />
           ))}
         </div>
-        <div className="text-right text-xs" style={{ color: "var(--muted)" }}>
-          <p>
-            <b style={{ color: "var(--text)" }}>{props.doneSets}</b>/{props.totalSets} sets · {props.contacts}/{props.plannedContacts} contacts
-          </p>
-          <p style={{ color: props.error ? "var(--red)" : undefined }}>
-            {props.error ? `⚠ ${props.error}` : props.pending ? "Saving…" : props.session.status === "completed" ? "✓ Completed" : "Saved"}
-          </p>
-        </div>
+        <span
+          className="text-[11px] font-bold rounded-full px-2.5 py-1"
+          style={props.error ? { background: "var(--red)" } : props.session.status === "completed" ? { background: "var(--yellow)", color: "var(--ink)" } : { background: "rgba(255,255,255,0.1)" }}
+        >
+          {props.error ? `⚠ ${props.error}` : props.pending ? "Saving…" : props.session.status === "completed" ? "✓ Completed" : "Saved"}
+        </span>
       </div>
-      <div className="h-1 rounded-full overflow-hidden" style={{ background: "var(--surface-2)" }}>
-        <div className="h-full" style={{ width: `${Math.min(100, (props.doneSets / Math.max(1, props.totalSets)) * 100)}%`, background: "var(--accent)" }} />
+      <div className="flex items-end justify-between">
+        <p>
+          <span className="text-3xl font-extrabold tabular-nums">{props.doneSets}</span>
+          <span className="text-sm font-bold opacity-60">/{props.totalSets} sets</span>
+        </p>
+        <p className="text-right">
+          <span className="text-xl font-extrabold tabular-nums">{props.contacts}</span>
+          <span className="text-xs font-bold opacity-60">/{props.plannedContacts} contacts</span>
+        </p>
+      </div>
+      <div className="h-2.5 rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,0.12)" }}>
+        <div className="h-full rounded-full transition-[width] duration-500 bar-stripes" style={{ width: `${pct}%`, backgroundColor: "var(--yellow)" }} />
       </div>
     </div>
   );
@@ -439,13 +467,13 @@ function LastLine({ last }: { last: LastPerformance }) {
   const hint =
     top?.weightKg != null && top.rpe != null
       ? top.rpe <= 7
-        ? ` → try ${top.weightKg + 2.5} kg`
-        : " → repeat the load"
+        ? `try ${top.weightKg + 2.5} kg`
+        : "repeat the load"
       : "";
   return (
-    <p className="text-xs" style={{ color: "var(--muted)" }}>
-      Last (W{last.week}{last.day ? ` ${last.day}` : ""}): {summary}
-      <span style={{ color: "var(--accent)" }}>{hint}</span>
+    <p className="text-xs flex flex-wrap items-center gap-1.5" style={{ color: "var(--muted)" }}>
+      <span className="font-bold" style={{ color: "var(--ink)" }}>Last W{last.week}{last.day ? ` ${last.day}` : ""}:</span> {summary}
+      {hint && <span className="badge-yellow !text-[11px]">→ {hint}</span>}
     </p>
   );
 }
@@ -467,18 +495,18 @@ function FinishCard({
   const done = session.status === "completed";
 
   return (
-    <div className="card p-4 space-y-3">
-      <p className="font-semibold">{done ? "Session completed ✓" : "Finish session"}</p>
+    <div className="card p-5 space-y-4">
+      <p className="text-xl font-extrabold tracking-tight">{done ? "Session completed ✓" : "Finish session"}</p>
       <div className="space-y-1">
         <span className="label">Session RPE</span>
-        <div className="grid grid-cols-10 gap-1">
+        <div className="grid grid-cols-5 gap-1.5">
           {Array.from({ length: 10 }, (_, i) => String(i + 1)).map((v) => (
             <button
               key={v}
               type="button"
               onClick={() => setRpe(v)}
-              className="h-9 rounded-lg text-sm font-semibold"
-              style={Number(rpe) === Number(v) ? { background: "var(--accent)", color: "#fff" } : { background: "var(--surface-2)", color: "var(--muted)" }}
+              className="h-10 rounded-full text-sm font-extrabold border-2 transition-all active:scale-90"
+              style={Number(rpe) === Number(v) ? { background: "var(--yellow)", borderColor: "var(--ink)", color: "var(--ink)" } : { borderColor: "var(--border)", color: "var(--ink)" }}
             >
               {v}
             </button>
@@ -495,7 +523,7 @@ function FinishCard({
       </label>
       <button
         type="button"
-        className="btn btn-primary w-full"
+        className="btn btn-yellow w-full text-lg"
         onClick={() => onFinish({ sessionRpe: rpe ? Number(rpe) : null, durationMin: duration ? Number(duration) : null, notes: notes || null })}
       >
         {done ? "Update" : "Finish session"}
@@ -532,10 +560,14 @@ function RestTimer({ timer, onClose }: { timer: { endsAt: number; total: number 
     <button
       type="button"
       onClick={onClose}
-      className="fixed left-1/2 -translate-x-1/2 bottom-[calc(5.5rem+env(safe-area-inset-bottom))] md:bottom-6 z-50 rounded-full px-5 py-3 font-bold shadow-2xl flex items-center gap-3"
-      style={{ background: left === 0 ? "var(--green)" : "var(--accent)", color: left === 0 ? "#052e12" : "#fff" }}
+      className="animate-pop fixed left-1/2 -translate-x-1/2 bottom-[calc(6.5rem+env(safe-area-inset-bottom))] md:bottom-8 md:left-[calc(50%+124px)] z-50 rounded-full pl-2 pr-5 py-2 font-bold shadow-2xl flex items-center gap-3"
+      style={{ background: left === 0 ? "var(--yellow)" : "var(--ink)", color: left === 0 ? "var(--ink)" : "#fff" }}
     >
-      <span className="tabular-nums text-lg">{left === 0 ? "Go!" : `${mm}:${ss}`}</span>
+      <span className="relative w-11 h-11 rounded-full flex items-center justify-center" style={{ background: `conic-gradient(var(--yellow) ${(1 - left / timer.total) * 360}deg, rgba(255,255,255,0.15) 0)` }}>
+        <span className="absolute inset-1 rounded-full" style={{ background: left === 0 ? "var(--yellow)" : "var(--ink)" }} />
+        <span className="relative text-[10px]">⏱</span>
+      </span>
+      <span className="tabular-nums text-2xl font-extrabold">{left === 0 ? "Go!" : `${mm}:${ss}`}</span>
       <span className="text-xs font-semibold opacity-80">{left === 0 ? "Rest done · tap to close" : `rest ${Math.round(timer.total / 60 * 10) / 10} min · tap to stop`}</span>
     </button>
   );

@@ -17,5 +17,5 @@ export async function middleware(req: NextRequest) {
 
 export const config = {
   // Public: login, the scheduled review (checks CRON_SECRET itself), static assets and PWA files.
-  matcher: ["/((?!login|api/cron|_next/static|_next/image|favicon.ico|icon|apple-touch-icon|manifest.webmanifest).*)"],
+  matcher: ["/((?!login|api/cron|art/|_next/static|_next/image|favicon.ico|icon|apple-touch-icon|manifest.webmanifest).*)"],
 };

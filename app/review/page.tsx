@@ -2,6 +2,7 @@ import ReactMarkdown from "react-markdown";
 import { getReviews, getSettings } from "@/lib/data";
 import { prettyDate, programWeek, todayISO } from "@/lib/dates";
 import { TOTAL_WEEKS } from "@/lib/program";
+import { Art, Chevron, PageHeader, Poster } from "../components/ui";
 import RunReview from "./RunReview";
 
 export const dynamic = "force-dynamic";
@@ -12,45 +13,58 @@ export default async function ReviewPage() {
   const current = Math.min(Math.max(programWeek(settings.startDate, todayISO()), 1), TOTAL_WEEKS);
 
   return (
-    <div className="space-y-4 animate-slide-up">
-      <div>
-        <h1 className="text-2xl font-bold">Weekly review</h1>
-        <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
-          Every Sunday at 8 pm (Brisbane) the week is sent to the coach agent (Groq) for a detailed analysis.
-        </p>
+    <div className="space-y-7">
+      <PageHeader
+        title="Review"
+        badge="✨ Sundays 8 pm"
+        lead="Every Sunday night (Brisbane) the week is sent to the coach agent for a detailed analysis. Or run it now."
+      />
+
+      <div className="relative z-20 animate-slide-up" style={{ animationDelay: "80ms" }}>
+        <RunReview currentWeek={current} reviewed={reviews.map((r) => r.week)} />
       </div>
 
-      <RunReview currentWeek={current} />
-
       {reviews.length === 0 && (
-        <div className="card p-6 text-center text-sm" style={{ color: "var(--muted)" }}>
-          No reviews yet. The first one arrives on Sunday night — or run it now.
+        <div className="card p-2.5">
+          <Poster tone="yellow" art="ring" eyebrow="Weekly review" title="Nothing yet." sub="The first review arrives on Sunday night — or run it now." height={260} artSize={190} />
         </div>
       )}
 
-      {reviews.map((r, i) => (
-        <details key={r.week} open={i === 0} className="card">
-          <summary className="p-4 cursor-pointer list-none flex items-center justify-between">
-            <div>
-              <p className="font-semibold">Week {r.week}</p>
-              <p className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>
-                Week of {prettyDate(r.weekStart)} · {r.source === "schedule" ? "scheduled" : "manual"} ·{" "}
-                {r.createdAt.toLocaleString("en-AU", { timeZone: "Australia/Brisbane", dateStyle: "medium", timeStyle: "short" })}
-              </p>
+      <div className="space-y-4 stagger">
+        {reviews.map((r, i) => (
+          <details key={r.week} open={i === 0} className={`card group ${i === 0 ? "card-featured" : ""}`}>
+            <summary className="p-5 md:p-6 cursor-pointer list-none flex items-center justify-between gap-3">
+              <div className="flex items-center gap-4 min-w-0">
+                <Art name={i === 0 ? "ring" : "sphere"} className="w-12 h-12 object-contain shrink-0 transition-transform group-hover:rotate-12" />
+                <div className="min-w-0">
+                  <p className="text-2xl font-extrabold tracking-tight flex items-center gap-2">
+                    Week {r.week} {i === 0 && <span className="badge-new">New</span>}
+                  </p>
+                  <p className="text-sm mt-0.5 truncate" style={{ color: "var(--muted)" }}>
+                    Week of {prettyDate(r.weekStart)} · {r.source === "schedule" ? "scheduled" : "manual"} ·{" "}
+                    {r.createdAt.toLocaleString("en-AU", { timeZone: "Australia/Brisbane", dateStyle: "medium", timeStyle: "short" })}
+                  </p>
+                </div>
+              </div>
+              <span className="flex items-center gap-2 shrink-0">
+                <span className="chip hidden sm:inline-flex">{r.model}</span>
+                <span className="w-8 h-8 rounded-full border-2 flex items-center justify-center transition-transform group-open:rotate-180" style={{ borderColor: "var(--ink)" }}>
+                  <Chevron />
+                </span>
+              </span>
+            </summary>
+            <div className="px-5 pb-6 md:px-8 prose-review max-w-3xl">
+              <ReactMarkdown>{r.content}</ReactMarkdown>
+              <details className="mt-5">
+                <summary className="pill !py-1 !px-3 text-xs cursor-pointer">Data sent to the agent</summary>
+                <pre className="mt-3 text-[11px] whitespace-pre-wrap rounded-2xl p-4 overflow-x-auto" style={{ background: "var(--surface-2)", color: "var(--muted)" }}>
+                  {r.inputSummary}
+                </pre>
+              </details>
             </div>
-            <span className="chip">{r.model}</span>
-          </summary>
-          <div className="px-4 pb-4 prose-review text-sm">
-            <ReactMarkdown>{r.content}</ReactMarkdown>
-            <details className="mt-4">
-              <summary className="text-xs cursor-pointer" style={{ color: "var(--muted)" }}>Data sent to the agent</summary>
-              <pre className="mt-2 text-[11px] whitespace-pre-wrap rounded-xl p-3 overflow-x-auto" style={{ background: "var(--surface-2)", color: "var(--muted)" }}>
-                {r.inputSummary}
-              </pre>
-            </details>
-          </div>
-        </details>
-      ))}
+          </details>
+        ))}
+      </div>
     </div>
   );
 }

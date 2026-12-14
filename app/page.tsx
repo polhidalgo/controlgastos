@@ -15,6 +15,7 @@ import {
 } from "@/lib/program";
 import type { Session } from "@/db/schema";
 import VideoLink from "./components/VideoLink";
+import { Arrow, CheckIcon, DAY_STYLE, Floater, Marquee, PageHeader, Poster, Toast } from "./components/ui";
 
 export const dynamic = "force-dynamic";
 
@@ -26,25 +27,31 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   if (week < 1) {
     const days = differenceInCalendarDays(parseISO(settings.startDate), parseISO(today));
     return (
-      <div className="space-y-4 animate-slide-up">
-        <Header title="Not started yet" subtitle={`Week 1 starts ${prettyDate(settings.startDate)} — in ${days} day${days === 1 ? "" : "s"}`} />
-        <Link href="/session/1/A" className="card block p-4">Preview Week 1 · Day A →</Link>
-      </div>
+      <Hero
+        title="Not started yet."
+        text={`Week 1 starts ${prettyDate(settings.startDate)} — in ${days} day${days === 1 ? "" : "s"}.`}
+        actions={
+          <>
+            <Link href="/session/1/A" className="btn btn-primary">Preview Week 1 · Day A</Link>
+            <Link href="/program" className="btn btn-outline">See the 8 weeks</Link>
+          </>
+        }
+      />
     );
   }
 
   if (week > TOTAL_WEEKS) {
     return (
-      <div className="space-y-4 animate-slide-up">
-        <Header title="Program complete 🎉" subtitle="8 weeks done. Check your progress and the weekly reviews." />
-        <div className="grid grid-cols-2 gap-3">
-          <Link href="/progress" className="btn btn-ghost">Progress</Link>
-          <Link href="/review" className="btn btn-primary">Reviews</Link>
-        </div>
-        <p className="text-sm" style={{ color: "var(--muted)" }}>
-          Starting a new block? Update the start date and your new 1RMs in Settings.
-        </p>
-      </div>
+      <Hero
+        title="Program complete."
+        text="8 weeks done. Check your progress and the weekly reviews. Starting a new block? Update the start date and your new 1RMs in Settings."
+        actions={
+          <>
+            <Link href="/review" className="btn btn-primary">Reviews</Link>
+            <Link href="/progress" className="btn btn-outline">Progress</Link>
+          </>
+        }
+      />
     );
   }
 
@@ -60,97 +67,111 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   );
   const lastReview = reviews[0];
   const daysElapsed = differenceInCalendarDays(parseISO(today), parseISO(settings.startDate)) + 1;
+  const pct = Math.min(100, (daysElapsed / (TOTAL_WEEKS * 7)) * 100);
+  const liftNames = [
+    ...new Set((["A", "B", "C"] as StrengthDay[]).flatMap((d) => getDayExercises(week, d).filter(isMainLift).map((e) => e.name))),
+  ];
 
   return (
-    <div className="space-y-4 animate-slide-up">
-      <Header title={`Week ${week} of ${TOTAL_WEEKS}`} subtitle={`${meta.meso} · ${prettyDate(today)}`} />
-
-      <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--surface-2)" }}>
-        <div className="h-full rounded-full" style={{ width: `${(daysElapsed / (TOTAL_WEEKS * 7)) * 100}%`, background: "var(--accent)" }} />
-      </div>
+    <div className="space-y-7">
+      <PageHeader title="Today" badge={<>🔥 Week {week} of {TOTAL_WEEKS}</>} lead={`${meta.meso} — ${prettyDate(today)}. Pick up where you left off.`} />
 
       {saved === "mat" && <Toast text="Mat session saved" />}
 
-      <WeekStrip week={week} offset={offset} startDate={settings.startDate} sessions={sessions} />
-
-      {plan.type === "strength" && (
-        <StrengthCard week={week} day={plan.day} session={strength(plan.day)} oneRms={settings.oneRms} today />
-      )}
-
-      {plan.type === "conditioning" && <ConditioningCard week={week} done={condMain} />}
-
-      {plan.type === "mat" && (
-        <div className="card p-4 space-y-3">
-          <div>
-            <p className="label">Today</p>
-            <h2 className="text-xl font-bold mt-0.5">Mat day</h2>
-            <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>
-              Your own mat plan.{plan.optionalConditioning ? " Optional conditioning fits today or Saturday." : ""}
-            </p>
-          </div>
-          <Link href="/mat" className="btn btn-primary w-full">+ Log mat session</Link>
-          {plan.optionalConditioning && (
-            <Link href={`/conditioning/${week}`} className="btn btn-ghost w-full">Optional conditioning</Link>
-          )}
-        </div>
-      )}
-
-      {plan.type === "rest" && (
-        <div className="card p-4">
-          <p className="label">Today</p>
-          <h2 className="text-xl font-bold mt-0.5">Rest day</h2>
-          <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>
-            Recover. The weekly review runs tonight at 8 pm.
-          </p>
-        </div>
-      )}
-
-      {pending.map((d) => (
-        <StrengthCard key={d} week={week} day={d} session={strength(d)} oneRms={settings.oneRms} />
-      ))}
-
-      <div className="grid grid-cols-2 gap-3">
-        <Link href="/mat" className="card p-3 text-sm font-semibold">
-          + Mat session
-          <span className="block text-xs font-normal mt-0.5" style={{ color: "var(--muted)" }}>
-            {mats.length} this week
+      {/* Week strip: category-pill row */}
+      <div className="flex flex-col md:flex-row md:items-center gap-3 animate-slide-up min-w-0" style={{ animationDelay: "80ms" }}>
+        <div className="shrink-0 rounded-full p-1 pr-4 inline-flex items-center gap-3 border-2 self-start" style={{ borderColor: "var(--ink)" }}>
+          <span className="rounded-full px-3.5 py-1.5 text-sm font-bold text-white" style={{ background: "var(--ink)" }}>
+            Day {Math.min(daysElapsed, TOTAL_WEEKS * 7)}/{TOTAL_WEEKS * 7}
           </span>
-        </Link>
-        <Link href={`/conditioning/${week}`} className="card p-3 text-sm font-semibold">
-          Conditioning
-          <span className="block text-xs font-normal mt-0.5" style={{ color: "var(--muted)" }}>
-            {condMain ? "✓ done" : getConditioningWeek(week)?.system}
+          <span className="relative w-24 md:w-32 h-2.5 rounded-full overflow-hidden" style={{ background: "var(--surface-2)" }}>
+            <span className="absolute inset-y-0 left-0 rounded-full bar-stripes" style={{ width: `${pct}%`, backgroundColor: "var(--yellow)" }} />
           </span>
-        </Link>
+        </div>
+        <span className="hidden md:block w-px h-9 shrink-0" style={{ background: "var(--ink)", opacity: 0.6 }} />
+        <WeekStrip week={week} offset={offset} startDate={settings.startDate} sessions={sessions} />
       </div>
 
-      {lastReview && (
-        <Link href="/review" className="card p-4 flex items-center justify-between">
-          <div>
-            <p className="label">Weekly review</p>
-            <p className="font-semibold mt-0.5">Week {lastReview.week} analysis</p>
-          </div>
-          <span style={{ color: "var(--accent)" }}>→</span>
+      <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3 stagger [&>*]:min-w-0">
+        {plan.type === "strength" && (
+          <StrengthCard week={week} day={plan.day} session={strength(plan.day)} oneRms={settings.oneRms} today />
+        )}
+
+        {plan.type === "conditioning" && <ConditioningCard week={week} done={condMain} />}
+
+        {plan.type === "mat" && (
+          <article className="card card-hover p-2.5 flex flex-col">
+            <Poster tone={DAY_STYLE.MAT.tone} art={DAY_STYLE.MAT.art} tag="Today" eyebrow="Mat day" title="On the mat" sub={plan.optionalConditioning ? "Your own mat plan. Optional conditioning fits today or Saturday." : "Your own mat plan."} />
+            <div className="p-2.5 pt-4 mt-auto space-y-2">
+              <Link href="/mat" className="btn btn-yellow w-full">+ Log mat session</Link>
+              {plan.optionalConditioning && (
+                <Link href={`/conditioning/${week}`} className="btn btn-outline w-full">Optional conditioning</Link>
+              )}
+            </div>
+          </article>
+        )}
+
+        {plan.type === "rest" && (
+          <article className="card p-2.5">
+            <Poster tone={DAY_STYLE.REST.tone} art={DAY_STYLE.REST.art} tag="Today" tagTone="ink" eyebrow="Sunday" title="Rest day" sub="Recover. The weekly review runs tonight at 8 pm." />
+          </article>
+        )}
+
+        {pending.map((d) => (
+          <StrengthCard key={d} week={week} day={d} session={strength(d)} oneRms={settings.oneRms} />
+        ))}
+
+        <Link href="/mat" className="card card-hover p-2.5 block">
+          <Poster tone="ink" art="medball" title="Mat" eyebrow={`${mats.length} logged this week`} sub="Rounds, drilling, open mat — log the load." height={170} artSize={120} />
+          <p className="px-2.5 py-3 font-bold flex items-center justify-between">+ Log mat session <Arrow /></p>
         </Link>
+
+        <Link href={`/conditioning/${week}`} className="card card-hover p-2.5 block">
+          <Poster
+            tone={DAY_STYLE.COND.tone}
+            art={DAY_STYLE.COND.art}
+            title="Conditioning"
+            eyebrow={condMain ? "Done this week" : "This week"}
+            tag={condMain ? "Done" : undefined}
+            tagTone="ink"
+            sub={getConditioningWeek(week)?.system}
+            height={170}
+            artSize={120}
+          />
+          <p className="px-2.5 py-3 font-bold flex items-center justify-between">{condMain ? "View session" : "Log conditioning"} <Arrow /></p>
+        </Link>
+
+        {lastReview && (
+          <Link href="/review" className="card card-hover p-2.5 block">
+            <Poster tone="yellow" art="ring" title={`Week ${lastReview.week}`} eyebrow="Weekly review" tag="New" sub="Your coach's analysis and next week's plan." height={170} artSize={120} />
+            <p className="px-2.5 py-3 font-bold flex items-center justify-between">Read the review <Arrow /></p>
+          </Link>
+        )}
+      </div>
+
+      {liftNames.length > 0 && (
+        <div className="-mx-4 md:mx-0 md:rounded-2xl py-3.5 font-extrabold text-lg md:text-xl tracking-tight" style={{ background: "var(--yellow)" }}>
+          <Marquee items={liftNames.map((n) => <span key={n}>{n}</span>)} speed={Math.max(20, liftNames.length * 4)} />
+        </div>
       )}
     </div>
   );
 }
 
-function Header({ title, subtitle }: { title: string; subtitle: string }) {
+function Hero({ title, text, actions }: { title: string; text: string; actions: React.ReactNode }) {
   return (
-    <div>
-      <h1 className="text-2xl font-bold">{title}</h1>
-      <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>{subtitle}</p>
-    </div>
-  );
-}
-
-function Toast({ text }: { text: string }) {
-  return (
-    <div className="rounded-xl px-3 py-2 text-sm font-semibold" style={{ background: "rgba(34,197,94,0.12)", color: "var(--green)" }}>
-      ✓ {text}
-    </div>
+    <section className="relative isolate overflow-hidden rounded-[2rem] border-2 min-h-[70vh] flex items-center justify-center text-center px-6 py-16 animate-slide-up" style={{ borderColor: "var(--ink)", background: "#fffde6" }}>
+      <div className="grid-room" />
+      <Floater name="kettlebell" size={130} className="left-[6%] top-[10%]" rotate={-10} />
+      <Floater name="coil" size={150} className="left-[4%] bottom-[8%]" rotate={20} duration={7} delay={1} />
+      <Floater name="sphere" size={90} className="right-[10%] top-[12%]" duration={5} delay={0.5} />
+      <Floater name="plate" size={140} className="right-[5%] bottom-[10%]" rotate={-15} duration={8} />
+      <div className="max-w-xl space-y-5">
+        <h1 className="h-display text-5xl md:text-7xl">{title}</h1>
+        <p className="lead">{text}</p>
+        <div className="flex flex-wrap justify-center gap-3">{actions}</div>
+      </div>
+    </section>
   );
 }
 
@@ -179,27 +200,28 @@ function WeekStrip({ week, offset, startDate, sessions }: { week: number; offset
   });
 
   return (
-    <div className="grid grid-cols-7 gap-1.5">
+    <div className="flex gap-2 overflow-x-auto -mx-4 px-4 md:mx-0 md:px-0 md:flex-wrap pb-1 min-w-0 [scrollbar-width:none]">
       {items.map((it) => {
         const inner = (
-          <div
-            className="rounded-xl py-2 text-center border"
-            style={{
-              background: it.isToday ? "rgba(249,115,22,0.12)" : "var(--surface)",
-              borderColor: it.isToday ? "var(--accent)" : "var(--border)",
-            }}
-          >
-            <p className="text-[10px] font-semibold" style={{ color: "var(--muted)" }}>{it.label}</p>
-            <p className="text-sm font-bold mt-0.5">{it.tag}</p>
-            <p className="text-[11px] h-4" style={{ color: it.state === "done" ? "var(--green)" : "var(--amber)" }}>
-              {it.state === "done" ? "✓" : it.state === "progress" ? "●" : ""}
-            </p>
-          </div>
+          <>
+            <span className="opacity-60 font-semibold">{it.label}</span>
+            {it.tag}
+            {it.state === "done" && (
+              <span className="w-4 h-4 rounded-full flex items-center justify-center" style={{ background: it.isToday ? "var(--yellow)" : "var(--green)", color: it.isToday ? "var(--ink)" : "#fff" }}>
+                <CheckIcon size={9} />
+              </span>
+            )}
+            {it.state === "progress" && <span className="w-2 h-2 rounded-full" style={{ background: "var(--amber)" }} />}
+          </>
         );
         return it.href ? (
-          <Link key={it.label} href={it.href}>{inner}</Link>
+          <Link key={it.label} href={it.href} className="pill shrink-0" data-active={it.isToday}>
+            {inner}
+          </Link>
         ) : (
-          <div key={it.label}>{inner}</div>
+          <span key={it.label} className="pill shrink-0 !border-dashed opacity-70" data-active={it.isToday}>
+            {inner}
+          </span>
         );
       })}
     </div>
@@ -222,59 +244,69 @@ function StrengthCard({
   const list = getDayExercises(week, day);
   const main = list.filter(isMainLift);
   const done = session?.status === "completed";
+  const style = DAY_STYLE[day];
   return (
-    <div className="card p-4 space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="label">{today ? "Today" : `Catch up · planned ${DAY_INFO[day].weekday}`}</p>
-          <h2 className="text-xl font-bold mt-0.5">Day {day}</h2>
-          <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>{DAY_INFO[day].focus}</p>
-        </div>
-        {done && <span className="chip" style={{ color: "var(--green)" }}>✓ Done</span>}
-      </div>
-      <ul className="space-y-1.5">
-        {main.map((ex) => {
-          const t = targetLoad(ex, oneRms);
-          return (
-            <li key={ex.key} className="flex items-center justify-between gap-2 text-sm">
-              <span className="truncate">{ex.name}</span>
-              <span className="flex items-center gap-2 shrink-0">
-                <span style={{ color: "var(--muted)" }}>
-                  {ex.setsLabel}×{ex.reps}
-                  {t ? ` · ${t} kg` : ""}
-                </span>
-                <VideoLink url={ex.video} compact />
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-      <p className="text-xs" style={{ color: "var(--muted)" }}>
-        {list.length} exercises · {plannedContacts(week, day)} jump contacts · 60–70 min
-      </p>
-      <Link href={`/session/${week}/${day}`} className={`btn w-full ${done ? "btn-ghost" : "btn-primary"}`}>
-        {done ? "View session" : session ? "Continue session" : "Start session"}
+    <article className={`card card-hover p-2.5 flex flex-col ${today && !done ? "md:row-span-2 card-featured" : ""}`}>
+      <Link href={`/session/${week}/${day}`} className="block">
+        <Poster
+          tone={style.tone}
+          art={style.art}
+          tag={done ? "Done" : today ? "Today" : "Catch up"}
+          tagTone={done ? "ink" : "red"}
+          eyebrow={today ? `${DAY_INFO[day].weekday} · strength` : `Planned ${DAY_INFO[day].weekday}`}
+          title={`Day ${day}`}
+          sub={DAY_INFO[day].focus}
+          height={today && !done ? 250 : 210}
+          artSize={today && !done ? 175 : 150}
+        />
       </Link>
-    </div>
+      <div className="p-2.5 pt-4 flex-1 flex flex-col">
+        <ul className="space-y-2">
+          {main.map((ex) => {
+            const t = targetLoad(ex, oneRms);
+            return (
+              <li key={ex.key} className="flex items-center justify-between gap-2 text-sm">
+                <span className="truncate font-semibold">{ex.name}</span>
+                <span className="flex items-center gap-2 shrink-0">
+                  <span style={{ color: "var(--muted)" }} className="tabular-nums">
+                    {ex.setsLabel}×{ex.reps}
+                    {t ? ` · ${t} kg` : ""}
+                  </span>
+                  <VideoLink url={ex.video} compact />
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+        <div className="flex flex-wrap gap-1.5 mt-4">
+          <span className="chip">{list.length} exercises</span>
+          <span className="chip">{plannedContacts(week, day)} jump contacts</span>
+          <span className="chip">60–70 min</span>
+        </div>
+        <Link
+          href={`/session/${week}/${day}`}
+          className={`btn w-full mt-auto ${done ? "btn-outline" : today ? "btn-yellow text-lg" : "btn-primary"}`}
+          style={{ marginTop: "1.25rem" }}
+        >
+          {done ? "View session" : session ? "Continue session" : "Start session"} <Arrow />
+        </Link>
+      </div>
+    </article>
   );
 }
 
 function ConditioningCard({ week, done }: { week: number; done?: Session }) {
   const c = getConditioningWeek(week)!;
   return (
-    <div className="card p-4 space-y-3">
-      <div className="flex items-start justify-between">
-        <div>
-          <p className="label">Today · Conditioning</p>
-          <h2 className="text-xl font-bold mt-0.5">{c.system}</h2>
-        </div>
-        {done && <span className="chip" style={{ color: "var(--green)" }}>✓ Done</span>}
+    <article className={`card card-hover p-2.5 flex flex-col ${done ? "" : "md:row-span-2 card-featured"}`}>
+      <Poster tone={DAY_STYLE.COND.tone} art={DAY_STYLE.COND.art} tag={done ? "Done" : "Today"} tagTone={done ? "ink" : "red"} eyebrow="Saturday · conditioning" title={c.system} height={250} artSize={170} />
+      <div className="p-2.5 pt-4 flex-1 flex flex-col">
+        <p className="font-semibold">{c.main}</p>
+        <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>Alternative: {c.alternative}</p>
+        <Link href={`/conditioning/${week}`} className={`btn w-full mt-auto ${done ? "btn-outline" : "btn-yellow text-lg"}`} style={{ marginTop: "1.25rem" }}>
+          {done ? "View" : "Log conditioning"} <Arrow />
+        </Link>
       </div>
-      <p className="text-sm">{c.main}</p>
-      <p className="text-xs" style={{ color: "var(--muted)" }}>Alternative: {c.alternative}</p>
-      <Link href={`/conditioning/${week}`} className={`btn w-full ${done ? "btn-ghost" : "btn-primary"}`}>
-        {done ? "View" : "Log conditioning"}
-      </Link>
-    </div>
+    </article>
   );
 }

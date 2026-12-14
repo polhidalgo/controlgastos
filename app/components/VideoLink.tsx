@@ -7,12 +7,14 @@ export default function VideoLink({ url, compact = false }: { url: string | null
       target="_blank"
       rel="noopener noreferrer"
       aria-label="Watch video"
-      className={`inline-flex items-center gap-1 rounded-lg font-semibold shrink-0 ${compact ? "px-1.5 py-1 text-[11px]" : "px-2 py-1 text-xs"}`}
-      style={{ background: "rgba(239,68,68,0.12)", color: "#f87171" }}
+      className={`group inline-flex items-center gap-1 rounded-full font-bold shrink-0 transition-transform hover:scale-105 active:scale-95 ${compact ? "w-6 h-6 justify-center" : "pl-1 pr-2.5 py-1 text-xs"}`}
+      style={{ background: "var(--red)", color: "#fff" }}
     >
-      <svg width={compact ? 10 : 12} height={compact ? 10 : 12} viewBox="0 0 24 24" fill="currentColor">
-        <path d="M8 5v14l11-7z" />
-      </svg>
+      <span className={`flex items-center justify-center rounded-full ${compact ? "" : "w-5 h-5 bg-white/20"}`}>
+        <svg width={compact ? 9 : 10} height={compact ? 9 : 10} viewBox="0 0 24 24" fill="currentColor" className="translate-x-[1px]">
+          <path d="M7 4.5v15l12.5-7.5z" />
+        </svg>
+      </span>
       {!compact && "Video"}
     </a>
   );

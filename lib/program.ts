@@ -98,9 +98,9 @@ export function targetLoad(ex: Exercise, oneRms: Partial<Record<OneRmKey, number
 // ─── Daily traffic light ─────────────────────────────────────────────────────
 
 export const READINESS_INFO: Record<Readiness, { label: string; rule: string; color: string }> = {
-  green: { label: "Green", rule: "Normal session.", color: "#22c55e" },
-  amber: { label: "Amber", rule: "Drop 1 set from the main lifts and the jumps.", color: "#f59e0b" },
-  red: { label: "Red", rule: "Technique-only weightlifting, accessories, then go home.", color: "#ef4444" },
+  green: { label: "Green", rule: "Normal session.", color: "#12a36a" },
+  amber: { label: "Amber", rule: "Drop 1 set from the main lifts and the jumps.", color: "#e8930c" },
+  red: { label: "Red", rule: "Technique-only weightlifting, accessories, then go home.", color: "#f0383b" },
 };
 
 const AMBER_CUT = new Set(["Main strength", "Secondary strength", "Contrast jump", "Light plyometrics", "Plyometric block"]);

@@ -7,6 +7,7 @@ import { CONDITIONING_NOTES, getConditioningWeek, PROTOCOLS, TOTAL_WEEKS } from 
 import type { Session } from "@/db/schema";
 import VideoLink from "@/app/components/VideoLink";
 import { cleanNum } from "@/lib/metrics";
+import { Arrow, CheckItem, Chevron, PageHeader, Poster, Toast } from "@/app/components/ui";
 
 export const dynamic = "force-dynamic";
 
@@ -31,60 +32,61 @@ export default async function ConditioningPage({
   const saturday = weekDayDate(settings.startDate, week, 5);
 
   return (
-    <div className="space-y-4 animate-slide-up">
-      <div className="flex items-center justify-between">
-        <Link href="/program" className="text-sm" style={{ color: "var(--muted)" }}>← Program</Link>
-        <div className="flex gap-2 text-sm">
-          {week > 1 && <Link href={`/conditioning/${week - 1}`} style={{ color: "var(--muted)" }}>‹ W{week - 1}</Link>}
-          {week < TOTAL_WEEKS && <Link href={`/conditioning/${week + 1}`} style={{ color: "var(--muted)" }}>W{week + 1} ›</Link>}
-        </div>
-      </div>
-      <div>
-        <h1 className="text-2xl font-bold">Conditioning · Week {week}</h1>
-        <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>{c.system} · after lifting or on Saturday, never before strength</p>
-      </div>
-
-      {saved && (
-        <div className="rounded-xl px-3 py-2 text-sm font-semibold" style={{ background: "rgba(34,197,94,0.12)", color: "var(--green)" }}>
-          ✓ {saved === "optional" ? "Optional" : "Main"} session saved
-        </div>
-      )}
-
-      <div className="card p-4 space-y-2">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <p className="label">Main session</p>
-            <p className="font-semibold mt-0.5">{c.main}</p>
-            <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>or alternative: {c.alternative}</p>
+    <div className="space-y-7">
+      <PageHeader
+        back={{ href: "/program", label: "Program" }}
+        title="Conditioning"
+        badge={`Week ${week}`}
+        lead={`${c.system} — after lifting or on Saturday, never before strength.`}
+        right={
+          <div className="flex gap-2">
+            {week > 1 && <Link href={`/conditioning/${week - 1}`} className="pill"><Arrow dir="left" /> W{week - 1}</Link>}
+            {week < TOTAL_WEEKS && <Link href={`/conditioning/${week + 1}`} className="pill">W{week + 1} <Arrow /></Link>}
           </div>
-          <VideoLink url={c.video} />
-        </div>
-        <p className="text-sm pt-1"><span className="label">Optional</span> · {c.optional}</p>
+        }
+      />
+
+      {saved && <Toast text={`${saved === "optional" ? "Optional" : "Main"} session saved`} />}
+
+      <div className="grid gap-5 md:grid-cols-[1.25fr_1fr] items-start stagger [&>*]:min-w-0">
+        <article className="card p-2.5">
+          <Poster tone="pink" art="coil" tag="Main" eyebrow={c.system} title={c.main.split(" · ")[0]} sub={c.main.split(" · ").slice(1).join(" · ") || undefined} height={240} artSize={170} />
+          <div className="p-3 pt-4 space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm"><span className="font-extrabold">Alternative:</span> <span style={{ color: "var(--muted)" }}>{c.alternative}</span></p>
+              <VideoLink url={c.video} />
+            </div>
+            <p className="text-sm"><span className="font-extrabold">Optional:</span> <span style={{ color: "var(--muted)" }}>{c.optional}</span></p>
+          </div>
+        </article>
+
+        <details className="card group p-5 self-start" open>
+          <summary className="flex items-center justify-between cursor-pointer list-none">
+            <span className="text-xl font-extrabold tracking-tight">Protocol details</span>
+            <span className="w-8 h-8 rounded-full border-2 flex items-center justify-center transition-transform group-open:rotate-180" style={{ borderColor: "var(--ink)" }}><Chevron /></span>
+          </summary>
+          <div className="space-y-4 mt-4">
+            {protocols.map((p) => (
+              <div key={p.code} className="well p-3.5 text-sm space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-extrabold"><span className="badge-black !text-xs !px-2 !py-0.5 mr-1.5">{p.code}</span>{p.name}</p>
+                  <VideoLink url={p.video} compact />
+                </div>
+                <p style={{ color: "var(--muted)" }}>Work {p.work} · rest {p.rest} · {p.sets} · {p.intensity}</p>
+                <p style={{ color: "var(--muted)" }}>{p.equipment} — {p.purpose}</p>
+              </div>
+            ))}
+            <ul className="space-y-1.5">
+              {CONDITIONING_NOTES.map((n) => <CheckItem key={n} muted>{n}</CheckItem>)}
+            </ul>
+          </div>
+        </details>
       </div>
 
-      <details className="card p-4">
-        <summary className="font-semibold cursor-pointer">Protocol details</summary>
-        <div className="space-y-3 mt-3">
-          {protocols.map((p) => (
-            <div key={p.code} className="text-sm space-y-0.5">
-              <div className="flex items-center justify-between">
-                <p className="font-semibold">{p.code} · {p.name}</p>
-                <VideoLink url={p.video} compact />
-              </div>
-              <p style={{ color: "var(--muted)" }}>
-                Work {p.work} · rest {p.rest} · {p.sets} · {p.intensity}
-              </p>
-              <p style={{ color: "var(--muted)" }}>{p.equipment} — {p.purpose}</p>
-            </div>
-          ))}
-          <ul className="text-xs space-y-1 pt-2" style={{ color: "var(--muted)" }}>
-            {CONDITIONING_NOTES.map((n) => <li key={n}>• {n}</li>)}
-          </ul>
-        </div>
-      </details>
-
+      <div className="grid gap-5 md:grid-cols-2 [&>*]:min-w-0">
       <LogForm week={week} day="main" title="Log main session" options={[c.main, c.alternative]} session={main} defaultDate={saturday} />
       <LogForm week={week} day="optional" title="Log optional session" options={[c.optional]} session={optional} defaultDate={todayISO()} />
+      </div>
     </div>
   );
 }
@@ -105,12 +107,12 @@ function LogForm({
   defaultDate: string;
 }) {
   return (
-    <form action={saveConditioning} className="card p-4 space-y-3">
+    <form action={saveConditioning} className={`card p-5 space-y-4 ${day === "main" && !session ? "card-featured" : ""}`}>
       <input type="hidden" name="week" value={week} />
       <input type="hidden" name="day" value={day} />
       <div className="flex items-center justify-between">
-        <p className="font-semibold">{title}</p>
-        {session && <span className="chip" style={{ color: "var(--green)" }}>✓ Logged</span>}
+        <p className="text-xl font-extrabold tracking-tight">{title}</p>
+        {session && <span className="badge-new" style={{ background: "var(--ink)" }}>✓ Logged</span>}
       </div>
       <label className="block space-y-1">
         <span className="label">What you did</span>
@@ -147,7 +149,7 @@ function LogForm({
         <span className="label">Notes</span>
         <textarea name="notes" className="input" rows={2} placeholder="Machine, splits, how it felt…" defaultValue={session?.notes ?? ""} />
       </label>
-      <button className="btn btn-primary w-full">{session ? "Update" : "Save"}</button>
+      <button className={`btn w-full ${day === "main" ? "btn-yellow" : "btn-primary"}`}>{session ? "Update" : "Save"}</button>
     </form>
   );
 }

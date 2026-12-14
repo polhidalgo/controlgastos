@@ -2,7 +2,7 @@
 
 Mobile-first web app to run an 8-week strength & conditioning program for wrestling and grappling (Charles Allan Price's method): what's on today, set-by-set logging with RPE and the daily traffic light, Charles' YouTube videos for every exercise, progress charts, and a weekly review written by a Groq-powered coach agent.
 
-> This repo used to hold ControlGastos. The last version of that app is tagged `controlgastos-final`.
+> This repo used to hold ControlGastos. The last version of that app is commit `35c7182`.
 
 ## Stack
 

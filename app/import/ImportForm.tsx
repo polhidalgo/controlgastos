@@ -3,16 +3,17 @@
 import { useActionState, useState } from "react";
 import { importWorkoutAction } from "@/lib/actions";
 import { MAT_TYPES } from "@/lib/program";
+import { TARGETS, type TargetKey } from "./targets";
 
-const TARGETS = [
-  { key: "mat", label: "Mat" },
-  { key: "conditioning-main", label: "Conditioning" },
-  { key: "conditioning-optional", label: "Optional cond." },
+
+const CONDITIONING_OPTIONS = [
+  { value: "main", label: "Main" },
+  { value: "alternative", label: "Alternative" },
 ] as const;
 
-export default function ImportForm() {
+export default function ImportForm({ initialTarget = "mat" }: { initialTarget?: TargetKey }) {
   const [state, action, pending] = useActionState(importWorkoutAction, undefined);
-  const [target, setTarget] = useState<(typeof TARGETS)[number]["key"]>("mat");
+  const [target, setTarget] = useState<TargetKey>(initialTarget);
   const [fileName, setFileName] = useState<string | null>(null);
   const [rpe, setRpe] = useState<number | null>(null);
 
@@ -36,6 +37,20 @@ export default function ImportForm() {
           ))}
         </div>
       </fieldset>
+
+      {target === "conditioning-main" && (
+        <fieldset className="space-y-2">
+          <legend className="label mb-2">Protocol (from that week's plan)</legend>
+          <div className="flex flex-wrap gap-2">
+            {CONDITIONING_OPTIONS.map((o) => (
+              <label key={o.value} className="cursor-pointer">
+                <input type="radio" name="type" value={o.value} defaultChecked={o.value === "main"} className="peer sr-only" />
+                <span className="pill peer-checked:bg-[var(--ink)] peer-checked:text-white">{o.label}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
 
       {target === "mat" && (
         <fieldset className="space-y-2">

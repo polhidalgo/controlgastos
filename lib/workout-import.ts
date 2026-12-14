@@ -8,13 +8,28 @@ import { programWeek, TIMEZONE } from "./dates";
 import { FitImportError, parseFit, type StandardWorkout } from "./fit-import";
 import { getConditioningWeek, MAT_TYPES, TOTAL_WEEKS } from "./program";
 
+export type ImportTarget = "mat" | "conditioning-main" | "conditioning-optional";
+
 export type ImportOptions = {
   /** Where the workout goes: a mat session (default) or this week's conditioning. */
-  target?: "mat" | "conditioning-main" | "conditioning-optional";
-  type?: string | null; // mat type (No-Gi, Gi…) or conditioning protocol
+  target?: ImportTarget;
+  /** Mat: No-Gi, Gi… Conditioning: "main" or "alternative" (the week's planned option) or free text. */
+  type?: string | null;
   rpe?: number | null;
   notes?: string | null;
 };
+
+/**
+ * The iOS Shortcut sends one choice from a single list. "Conditioning", "Conditioning alt" and
+ * "Conditioning optional" pick the conditioning slot; anything else is a mat type.
+ */
+export function resolveTarget(target: string | null, type: string | null): { target: ImportTarget; type: string | null } {
+  if (target === "conditioning-main" || target === "conditioning-optional") return { target, type };
+  const t = type?.trim().toLowerCase() ?? "";
+  if (!t.startsWith("cond")) return { target: "mat", type };
+  if (t.includes("opt")) return { target: "conditioning-optional", type: null };
+  return { target: "conditioning-main", type: t.includes("alt") ? "alternative" : null };
+}
 
 export type ImportResult = {
   sessionId: string;
@@ -106,9 +121,14 @@ export async function importWorkout(bytes: Uint8Array, opts: ImportOptions = {})
     if (week < 1 || week > TOTAL_WEEKS) throw new Error(`That workout is outside the 8-week program (week ${week}).`);
     const day = target === "conditioning-optional" ? "optional" : "main";
     const plan = getConditioningWeek(week);
+    const keyword = opts.type?.trim().toLowerCase();
+    // An explicit choice wins; otherwise keep what was logged by hand, else the week's plan.
+    const chosen =
+      keyword === "alternative" || keyword === "alt" ? plan?.alternative : keyword === "main" ? plan?.main : opts.type?.trim() || null;
+    const planned = (day === "main" ? plan?.main : plan?.optional) ?? null;
     const set = {
       ...metrics,
-      protocol: opts.type?.trim() || (day === "main" ? plan?.main : plan?.optional) || null,
+      protocol: chosen ?? planned,
       sessionRpe: rpe,
       notes,
       completedAt: new Date(),
@@ -119,7 +139,12 @@ export async function importWorkout(bytes: Uint8Array, opts: ImportOptions = {})
       .onConflictDoUpdate({
         target: [sessions.kind, sessions.week, sessions.day],
         targetWhere: sql`kind IN ('strength', 'conditioning')`,
-        set: { ...set, sessionRpe: rpe ?? sql`${sessions.sessionRpe}`, notes: notes ?? sql`${sessions.notes}` },
+        set: {
+          ...set,
+          protocol: chosen ?? sql`COALESCE(${sessions.protocol}, ${planned})`,
+          sessionRpe: rpe ?? sql`${sessions.sessionRpe}`,
+          notes: notes ?? sql`${sessions.notes}`,
+        },
       })
       .returning({ id: sessions.id, action: sql<boolean>`(xmax = 0)` });
     sessionId = row.id;
@@ -129,7 +154,7 @@ export async function importWorkout(bytes: Uint8Array, opts: ImportOptions = {})
   revalidatePath("/", "layout");
   const [saved] = await db.select().from(sessions).where(eq(sessions.id, sessionId));
   const parts = [
-    saved.kind === "mat" ? saved.protocol : `Conditioning (${saved.day})`,
+    saved.kind === "mat" ? saved.protocol : `Conditioning ${saved.day}${saved.protocol ? ` (${saved.protocol.split(" · ")[0]})` : ""}`,
     `${saved.durationMin} min`,
     w.avgHr ? `avg ${w.avgHr} / max ${w.maxHr} bpm` : null,
     saved.sessionRpe ? `RPE ${Number(saved.sessionRpe)}` : "rate RPE in the app",

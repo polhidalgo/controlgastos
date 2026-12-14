@@ -41,7 +41,7 @@ export default async function ConditioningPage({
         lead={`${c.system} — after lifting or on Saturday, never before strength.`}
         right={
           <div className="flex flex-wrap gap-2">
-            <Link href="/import" className="btn btn-outline btn-sm">⌚ Import from Zepp</Link>
+            <Link href="/import?target=conditioning-main" className="btn btn-outline btn-sm">⌚ Import from Zepp</Link>
             {week > 1 && <Link href={`/conditioning/${week - 1}`} className="pill"><Arrow dir="left" /> W{week - 1}</Link>}
             {week < TOTAL_WEEKS && <Link href={`/conditioning/${week + 1}`} className="pill">W{week + 1} <Arrow /></Link>}
           </div>

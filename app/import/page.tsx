@@ -1,19 +1,27 @@
 import { PageHeader } from "../components/ui";
+import { getSettings } from "@/lib/data";
+import { programWeek, todayISO } from "@/lib/dates";
+import { TOTAL_WEEKS } from "@/lib/program";
 import ImportForm from "./ImportForm";
+import { TARGETS, type TargetKey } from "./targets";
 
 export const dynamic = "force-dynamic";
 
-export default function ImportPage() {
+export default async function ImportPage({ searchParams }: { searchParams: Promise<{ target?: string }> }) {
+  const { target } = await searchParams;
+  const initial: TargetKey = TARGETS.find((t) => t.key === target)?.key ?? "mat";
+  const isMat = initial === "mat";
+  const week = isMat ? 1 : Math.min(TOTAL_WEEKS, Math.max(1, programWeek((await getSettings()).startDate, todayISO())));
   return (
     <div className="space-y-7">
       <PageHeader
-        back={{ href: "/mat", label: "Mat" }}
+        back={isMat ? { href: "/mat", label: "Mat" } : { href: `/conditioning/${week}`, label: "Conditioning" }}
         title="Import"
         badge="⌚ Zepp .fit"
         lead="In Zepp open the workout, export it as FIT and pick the file here. Duration, heart rate and zones are filled in for you."
       />
       <div className="max-w-xl">
-        <ImportForm />
+        <ImportForm initialTarget={initial} />
       </div>
     </div>
   );

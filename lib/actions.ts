@@ -9,7 +9,7 @@ import { exerciseNotes, sessions, setLogs, settings } from "@/db/schema";
 import { programWeek, todayISO } from "./dates";
 import { AUTH_COOKIE, authToken, safeNext } from "./auth";
 import { generateWeeklyReview } from "./review";
-import { importWorkout } from "./workout-import";
+import { importWorkout, resolveTarget } from "./workout-import";
 import { FitImportError } from "./fit-import";
 import type { Readiness, StrengthDay } from "./program";
 
@@ -169,12 +169,12 @@ export async function saveMatSession(formData: FormData) {
 export async function importWorkoutAction(_prev: { error?: string } | undefined, formData: FormData) {
   const file = formData.get("file");
   if (!(file instanceof Blob) || file.size === 0) return { error: "Choose the .fit file you exported from Zepp." };
-  const target = String(formData.get("target") ?? "mat");
+  const { target, type } = resolveTarget(strOrNull(formData.get("target")), strOrNull(formData.get("type")));
   let url: string;
   try {
     const result = await importWorkout(new Uint8Array(await file.arrayBuffer()), {
-      target: target === "conditioning-main" || target === "conditioning-optional" ? target : "mat",
-      type: strOrNull(formData.get("type")),
+      target,
+      type,
       rpe: numOrNull(formData.get("rpe")),
       notes: strOrNull(formData.get("notes")),
     });

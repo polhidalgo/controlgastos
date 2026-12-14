@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AUTH_COOKIE, authToken } from "@/lib/auth";
 import { FitImportError } from "@/lib/fit-import";
-import { importWorkout, type ImportOptions } from "@/lib/workout-import";
+import { importWorkout, resolveTarget, type ImportOptions } from "@/lib/workout-import";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +9,9 @@ export const dynamic = "force-dynamic";
  * POST a Zepp .fit export. Used by the iOS Shortcut "Import to S&C" (share sheet).
  * Auth: `Authorization: Bearer <IMPORT_TOKEN>` (or the app's login cookie).
  * Body: the raw file, or multipart/form-data with a `file` field.
- * Options (header, query or form field): type (No-Gi, Gi…), rpe (1–10), target (mat | conditioning-main | conditioning-optional), notes.
+ * Options (header, query or form field): type, rpe (1–10), target (mat | conditioning-main | conditioning-optional), notes.
+ * type: a mat type (No-Gi, Gi…), or "Conditioning" / "Conditioning alt" / "Conditioning optional" so the
+ * Shortcut can pick everything from one list.
  */
 export async function POST(req: NextRequest) {
   if (!(await authorised(req))) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
@@ -31,12 +33,10 @@ export async function POST(req: NextRequest) {
     return v?.trim() ? v.trim() : null;
   };
   const rpe = opt("rpe");
-  const target = opt("target");
   const options: ImportOptions = {
-    type: opt("type"),
+    ...resolveTarget(opt("target"), opt("type")),
     rpe: rpe ? Number(rpe.replace(",", ".")) : null,
     notes: opt("notes"),
-    target: target === "conditioning-main" || target === "conditioning-optional" ? target : "mat",
   };
 
   try {

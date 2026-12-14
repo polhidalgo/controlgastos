@@ -1,12 +1,16 @@
 @import "tailwindcss";
 
 :root {
-  --bg: #111111;
-  --surface: #1a1a1a;
-  --border: #2a2a2a;
-  --text: #f5f5f5;
-  --muted: #71717a;
-  --accent: #3b82f6;
+  --bg: #0e0e0f;
+  --surface: #18181a;
+  --surface-2: #202023;
+  --border: #2a2a2e;
+  --text: #f4f4f5;
+  --muted: #8a8a93;
+  --accent: #f97316;
+  --green: #22c55e;
+  --amber: #f59e0b;
+  --red: #ef4444;
 }
 
 * {
@@ -14,34 +18,76 @@
   box-sizing: border-box;
 }
 
-html { scroll-behavior: smooth; }
-
 body {
   overscroll-behavior: none;
   -webkit-font-smoothing: antialiased;
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
-  background: #111111;
-  color: #f5f5f5;
+  font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* 16px inputs stop iOS Safari zooming on focus */
+input, select, textarea { font-size: 16px; }
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+input[type="number"] { -moz-appearance: textfield; }
+
+@layer components {
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 1rem;
+  }
+  .input {
+    width: 100%;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    padding: 0.6rem 0.75rem;
+    color: var(--text);
+    outline: none;
+  }
+  .input:focus { border-color: var(--accent); }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.4rem;
+    border-radius: 0.75rem;
+    padding: 0.7rem 1rem;
+    font-weight: 600;
+    transition: transform 0.1s, background 0.15s, opacity 0.15s;
+  }
+  .btn:active { transform: scale(0.97); }
+  .btn:disabled { opacity: 0.5; }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-ghost { background: var(--surface-2); color: var(--text); border: 1px solid var(--border); }
+  .label { font-size: 0.75rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: 999px;
+    padding: 0.15rem 0.55rem;
+    font-size: 0.72rem;
+    font-weight: 600;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    color: var(--muted);
+  }
 }
 
 @keyframes slide-up {
-  from { opacity: 0; transform: translateY(16px); }
-  to   { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: translateY(0); }
 }
-@keyframes fade-in {
-  from { opacity: 0; }
-  to   { opacity: 1; }
-}
-@keyframes scale-in {
-  from { opacity: 0; transform: scale(0.95); }
-  to   { opacity: 1; transform: scale(1); }
-}
+.animate-slide-up { animation: slide-up 0.28s cubic-bezier(0.16, 1, 0.3, 1) both; }
 
-.animate-slide-up  { animation: slide-up  0.32s cubic-bezier(0.16,1,0.3,1) both; }
-.animate-fade-in   { animation: fade-in   0.22s ease-out both; }
-.animate-scale-in  { animation: scale-in  0.25s cubic-bezier(0.16,1,0.3,1) both; }
-
-.stagger-1 { animation-delay: 0.05s; }
-.stagger-2 { animation-delay: 0.10s; }
-.stagger-3 { animation-delay: 0.15s; }
-.stagger-4 { animation-delay: 0.20s; }
+/* Markdown (weekly reviews) */
+.prose-review h2 { font-size: 1.05rem; font-weight: 700; margin: 1.25rem 0 0.5rem; color: var(--accent); }
+.prose-review h3 { font-size: 0.95rem; font-weight: 700; margin: 1rem 0 0.4rem; }
+.prose-review p { margin: 0.5rem 0; line-height: 1.55; color: #d4d4d8; }
+.prose-review ul, .prose-review ol { margin: 0.4rem 0 0.6rem 1.1rem; list-style: disc; }
+.prose-review ol { list-style: decimal; }
+.prose-review li { margin: 0.25rem 0; line-height: 1.5; color: #d4d4d8; }
+.prose-review strong { color: var(--text); }

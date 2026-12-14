@@ -1,0 +1,212 @@
+import "server-only";
+import { db } from "@/db";
+import { weeklyReviews } from "@/db/schema";
+import { getAllSessions, getAllSetLogs, getReview, getSettings } from "./data";
+import { prettyDate, weekStartDate } from "./dates";
+import { completeWithFallback } from "./groq";
+import { cleanNum, contactsDone, e1rm, exerciseByKey, fmtKg, repCount, tonnage, type LoggedSet } from "./metrics";
+import {
+  getConditioningWeek,
+  getDayExercises,
+  getWeekMeta,
+  isMainLift,
+  plannedContacts,
+  targetLoad,
+  TOTAL_WEEKS,
+  WARMUP_BLOCK,
+  type StrengthDay,
+} from "./program";
+
+const SYSTEM_PROMPT = `You are an experienced strength & conditioning coach for an advanced grappler (No-Gi/BJJ and wrestling) who is running an 8-week S&C block built on Charles Allan Price's method: 3 full-body sessions a week (Day A Mon, Day B Wed, Day C Fri), 1 conditioning session (Sat) plus an optional one, and his own mat training on the other days. Mesocycles: M1 base strength (weeks 1–3), M2 max strength (4–6), M3 power & speed (7–8).
+
+Program rules you must apply:
+- Almost all sets at RPE 7–9. The % of 1RM is only a guide; when RPE and % disagree, RPE wins.
+- Progression: if the last set was only "slightly hard" (about RPE 7 or less), add 2.5–3 kg next session; otherwise repeat the load.
+- Daily traffic light from the 3-min nasal warm-up: green = normal; amber = drop 1 set from main lifts and jumps; red = technique weightlifting + accessories only.
+- Jumps: stop a set when technique drops; if CMJ falls for several sessions in a row, cut contacts.
+- Grip and neck work always last. Conditioning after lifting or on another day, no finishers; if the mat week was hard, the optional conditioning becomes rest.
+- Sessions should last 60–70 min; if short on time, accessories go to 1–2 sets.
+
+Write a detailed weekly analysis in English, in Markdown, using exactly these sections:
+## Summary
+## Compliance
+## Strength & weightlifting
+## Jumps & power
+## Conditioning & mat load
+## Readiness & fatigue
+## Next week
+
+Guidelines:
+- Use only the data provided. If something wasn't logged, say so briefly instead of guessing.
+- Be specific: compare logged loads and RPE with the prescription for each main lift and weightlifting movement, comment on e1RM trends, and give exact kg for next week's main lifts (round to 2.5 kg).
+- In "Next week", list concrete actions as bullets (loads, sets to keep or cut, contacts, conditioning choice, anything to watch).
+- Use bullet points and short paragraphs; no tables. Around 500–700 words.
+- Do not give nutrition, calorie, macro or weight-cut advice — the athlete works with a nutritionist.`;
+
+type SetRow = Awaited<ReturnType<typeof getAllSetLogs>>[number];
+const toLogged = (s: SetRow): LoggedSet => ({
+  exerciseKey: s.exerciseKey,
+  exerciseName: s.exerciseName,
+  weightKg: s.weightKg == null ? null : Number(s.weightKg),
+  reps: s.reps,
+  rpe: s.rpe == null ? null : Number(s.rpe),
+  done: s.done,
+});
+
+/** "72.5×6@7, 72.5×6@7.5" with identical consecutive sets collapsed: "3× 72.5×6@7". */
+function formatSets(sets: LoggedSet[]): string {
+  const parts: { text: string; n: number }[] = [];
+  for (const s of sets) {
+    const w = s.weightKg != null ? `${fmtKg(s.weightKg)}kg×` : "";
+    const text = `${w}${s.reps ?? "?"}${s.rpe != null ? `@${s.rpe}` : ""}`;
+    const last = parts[parts.length - 1];
+    if (last && last.text === text) last.n++;
+    else parts.push({ text, n: 1 });
+  }
+  return parts.map((p) => (p.n > 1 ? `${p.n}× ${p.text}` : p.text)).join(", ");
+}
+
+/** Builds the compact text the agent reads for one program week. */
+export async function buildWeekSummary(week: number): Promise<string> {
+  const [settings, allSessions, allSets, prevReview] = await Promise.all([
+    getSettings(),
+    getAllSessions(),
+    getAllSetLogs(),
+    week > 1 ? getReview(week - 1) : Promise.resolve(undefined),
+  ]);
+  const meta = getWeekMeta(week);
+  const cond = getConditioningWeek(week);
+  const weekSessions = allSessions.filter((s) => s.week === week);
+  const lines: string[] = [];
+
+  lines.push(`# Week ${week} of ${TOTAL_WEEKS} · ${meta?.meso} · starts ${prettyDate(weekStartDate(settings.startDate, week))}`);
+  lines.push(
+    `Athlete: bodyweight ${settings.bodyweight ?? "?"} kg. 1RMs used for % targets: squat ${settings.oneRms.squat ?? "?"}, deadlift ${settings.oneRms.deadlift ?? "?"}, bench ${settings.oneRms.bench ?? "?"}, hang power snatch ${settings.oneRms.hangSnatch ?? "?"}, hang power clean ${settings.oneRms.hangClean ?? "not set"} kg.`,
+  );
+  lines.push(`Planned jump contacts this week: ${meta?.contacts.total} (drop height: ${meta?.dropHeight}).`);
+
+  // Strength days
+  let strengthLoad = 0;
+  for (const day of ["A", "B", "C"] as StrengthDay[]) {
+    const session = weekSessions.find((s) => s.kind === "strength" && s.day === day);
+    if (!session) {
+      lines.push(`\n## Day ${day} — NOT DONE`);
+      continue;
+    }
+    const sets = allSets.filter((s) => s.sessionId === session.id).map(toLogged);
+    const meta2 = [
+      session.status === "completed" ? "completed" : "not finished",
+      session.readiness ? `traffic light ${session.readiness}` : null,
+      session.cmjCm ? `CMJ ${cleanNum(session.cmjCm)} cm` : null,
+      session.bodyweight ? `BW ${cleanNum(session.bodyweight)} kg` : null,
+      session.sessionRpe ? `session RPE ${cleanNum(session.sessionRpe)}` : null,
+      session.durationMin ? `${session.durationMin} min` : null,
+    ].filter(Boolean);
+    if (session.sessionRpe && session.durationMin) strengthLoad += Number(session.sessionRpe) * session.durationMin;
+    lines.push(`\n## Day ${day} — ${prettyDate(session.date)} · ${meta2.join(" · ")}`);
+    if (session.notes) lines.push(`Session notes: ${session.notes}`);
+
+    const plan = getDayExercises(week, day);
+    const warmup = plan.filter((e) => e.block === WARMUP_BLOCK);
+    const warmupDone = warmup.filter((e) => sets.some((s) => s.exerciseKey === e.key && s.done)).length;
+    lines.push(`- Warm-up: ${warmupDone}/${warmup.length} items done`);
+    for (const ex of plan.filter((e) => e.block !== WARMUP_BLOCK)) {
+      const exSets = sets.filter((s) => s.exerciseKey === ex.key && s.done);
+      const target = targetLoad(ex, settings.oneRms);
+      const prescription = `${ex.setsLabel}×${ex.reps} @ ${ex.intensity}${target ? `, target ${target} kg` : ""}`;
+      const done = exSets.length ? `done ${exSets.length}/${ex.sets}: ${formatSets(exSets)}` : "not logged";
+      lines.push(`- [${ex.block}] ${ex.name} — plan ${prescription} | ${done}`);
+    }
+    lines.push(
+      `Day ${day} totals: jump contacts ${contactsDone(sets)}/${plannedContacts(week, day)}, tonnage ${Math.round(tonnage(sets))} kg.`,
+    );
+  }
+
+  // Conditioning
+  lines.push(`\n## Conditioning (${cond?.system})`);
+  lines.push(`Planned: main "${cond?.main}" or alternative "${cond?.alternative}"; optional "${cond?.optional}".`);
+  for (const day of ["main", "optional"]) {
+    const s = weekSessions.find((x) => x.kind === "conditioning" && x.day === day);
+    lines.push(
+      s
+        ? `- ${day}: ${prettyDate(s.date)} · "${s.protocol ?? "?"}" · ${s.durationMin ?? "?"} min · avg HR ${s.avgHr ?? "?"} · max HR ${s.maxHr ?? "?"} · RPE ${cleanNum(s.sessionRpe) ?? "?"}${s.notes ? ` · notes: ${s.notes}` : ""}`
+        : `- ${day}: not done`,
+    );
+  }
+
+  // Mat
+  const mats = weekSessions.filter((s) => s.kind === "mat");
+  const matLoad = mats.reduce((sum, s) => sum + (Number(s.sessionRpe) || 0) * (s.durationMin ?? 0), 0);
+  lines.push(`\n## Mat training (${mats.length} sessions logged, load ${matLoad} AU = RPE × min)`);
+  for (const s of mats) {
+    lines.push(`- ${prettyDate(s.date)} · ${s.protocol ?? "mat"} · ${s.durationMin ?? "?"} min · RPE ${cleanNum(s.sessionRpe) ?? "?"}${s.notes ? ` · ${s.notes}` : ""}`);
+  }
+  lines.push(`Strength session load: ${strengthLoad} AU.`);
+
+  // Trends across the program
+  const trend: Record<string, string[]> = {};
+  for (const w of Array.from({ length: week }, (_, i) => i + 1)) {
+    const byName: Record<string, number> = {};
+    for (const s of allSets.filter((x) => x.week === w && x.done)) {
+      const ex = exerciseByKey(s.exerciseKey);
+      if (!ex || !isMainLift(ex)) continue;
+      const est = e1rm(s.weightKg == null ? null : Number(s.weightKg), repCount(s.reps), s.rpe == null ? null : Number(s.rpe));
+      if (est && est > (byName[s.exerciseName] ?? 0)) byName[s.exerciseName] = est;
+    }
+    for (const [name, v] of Object.entries(byName)) (trend[name] ??= []).push(`W${w} ${v}`);
+  }
+  lines.push(`\n## Best estimated 1RM per week (Epley with RPE)`);
+  for (const [name, values] of Object.entries(trend)) lines.push(`- ${name}: ${values.join(", ")}`);
+  if (!Object.keys(trend).length) lines.push("- no data yet");
+
+  const cmj = allSessions
+    .filter((s) => s.kind === "strength" && s.cmjCm)
+    .reverse()
+    .map((s) => `W${s.week}${s.day} ${cleanNum(s.cmjCm)}`);
+  lines.push(`CMJ history (cm): ${cmj.length ? cmj.join(", ") : "not logged"}`);
+  const lights = allSessions
+    .filter((s) => s.kind === "strength" && s.readiness)
+    .reverse()
+    .map((s) => `W${s.week}${s.day} ${s.readiness}`);
+  lines.push(`Traffic light history: ${lights.length ? lights.join(", ") : "not logged"}`);
+
+  // Next week's plan
+  if (week < TOTAL_WEEKS) {
+    lines.push(`\n## Plan for week ${week + 1} (${getWeekMeta(week + 1)?.meso}) — main lifts`);
+    for (const day of ["A", "B", "C"] as StrengthDay[]) {
+      for (const ex of getDayExercises(week + 1, day).filter(isMainLift)) {
+        const target = targetLoad(ex, settings.oneRms);
+        lines.push(`- Day ${day}: ${ex.name} ${ex.setsLabel}×${ex.reps} @ ${ex.intensity}${target ? ` (≈${target} kg)` : ""}`);
+      }
+    }
+  }
+
+  if (prevReview) {
+    const nextIdx = prevReview.content.lastIndexOf("## Next week");
+    const prevNext = (nextIdx >= 0 ? prevReview.content.slice(nextIdx) : prevReview.content.slice(-900)).slice(0, 1200);
+    lines.push(`\n## Last week's recommendations (for follow-up)\n${prevNext}`);
+  }
+
+  return lines.join("\n");
+}
+
+/** Generates (or regenerates) the review of a program week and stores it. */
+export async function generateWeeklyReview(week: number, source: "schedule" | "manual") {
+  const settings = await getSettings();
+  const summary = await buildWeekSummary(week);
+  const { model, text } = await completeWithFallback(SYSTEM_PROMPT, summary);
+  const row = {
+    week,
+    weekStart: weekStartDate(settings.startDate, week),
+    model,
+    content: text,
+    inputSummary: summary,
+    source,
+    createdAt: new Date(),
+  };
+  await db
+    .insert(weeklyReviews)
+    .values(row)
+    .onConflictDoUpdate({ target: weeklyReviews.week, set: row });
+  return row;
+}

@@ -1,13 +1,12 @@
 {
-  "name": "controlgastos",
+  "name": "sc-program",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "8-week S&C program tracker for wrestling and grappling",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "db:push": "drizzle-kit push",
+    "typecheck": "tsc --noEmit",
     "db:studio": "drizzle-kit studio"
   },
   "keywords": [],
@@ -21,7 +20,9 @@
     "next": "^15.5.15",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
-    "recharts": "^3.8.1"
+    "react-markdown": "^10.1.0",
+    "recharts": "^3.8.1",
+    "server-only": "^0.0.1"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.2.2",

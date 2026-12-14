@@ -1,209 +1,210 @@
 "use server";
 
-import { db } from "@/db";
-import { expenses, settings, recurringExpenses } from "@/db/schema";
-import { eq, desc, sql, gte, lt } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { currentWeekStart, getMonday } from "@/lib/weeks";
-import { format, startOfMonth, endOfMonth, subMonths } from "date-fns";
+import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+import { db } from "@/db";
+import { exerciseNotes, sessions, setLogs, settings } from "@/db/schema";
+import { programWeek, todayISO } from "./dates";
+import { AUTH_COOKIE, authToken, safeNext } from "./auth";
+import { generateWeeklyReview } from "./review";
+import type { Readiness, StrengthDay } from "./program";
 
-// ─── Expenses ────────────────────────────────────────────────────────────────
-
-export type ExpenseInput = {
-  category: string;
-  price: number;
-  date: string; // "yyyy-MM-dd"
-  description?: string;
-  entryType: "photo" | "screenshot" | "manual" | "wallet" | "bank";
+const numOrNull = (v: FormDataEntryValue | number | string | null | undefined) => {
+  if (v == null || v === "") return null;
+  const n = Number(String(v).replace(",", "."));
+  return Number.isFinite(n) ? n : null;
+};
+const strOrNull = (v: FormDataEntryValue | string | null | undefined) => {
+  const s = v == null ? "" : String(v).trim();
+  return s === "" ? null : s;
 };
 
-export async function createExpense(input: ExpenseInput) {
-  const weekStart = getMonday(new Date(input.date + "T12:00:00"));
-  await db.insert(expenses).values({
-    category: input.category,
-    price: String(input.price),
-    date: input.date,
-    description: input.description ?? null,
-    entryType: input.entryType,
-    weekStart,
-  });
-  revalidatePath("/");
-}
+// ─── Strength sessions ────────────────────────────────────────────────────────
 
-export async function deleteExpense(id: string) {
-  await db.delete(expenses).where(eq(expenses.id, id));
-  revalidatePath("/");
-}
-
-export async function getExpensesByWeek(weekStart: string) {
-  return db
-    .select()
-    .from(expenses)
-    .where(eq(expenses.weekStart, weekStart))
-    .orderBy(desc(expenses.date), desc(expenses.createdAt));
-}
-
-export async function getWeeklyTotal(weekStart: string): Promise<number> {
-  const result = await db
-    .select({ total: sql<string>`coalesce(sum(${expenses.price}), 0)` })
-    .from(expenses)
-    .where(eq(expenses.weekStart, weekStart));
-  return parseFloat(result[0]?.total ?? "0");
-}
-
-export async function getPastWeeks() {
-  const thisWeek = currentWeekStart();
-  const rows = await db
-    .select({
-      weekStart: expenses.weekStart,
-      total: sql<string>`coalesce(sum(${expenses.price}), 0)`,
-      count: sql<string>`count(*)`,
+export async function startStrengthSession(input: {
+  week: number;
+  day: StrengthDay;
+  readiness: Readiness;
+  cmjCm?: number | null;
+  bodyweight?: number | null;
+}): Promise<string> {
+  const values = {
+    readiness: input.readiness,
+    cmjCm: input.cmjCm != null ? String(input.cmjCm) : null,
+    bodyweight: input.bodyweight != null ? String(input.bodyweight) : null,
+  };
+  const [row] = await db
+    .insert(sessions)
+    .values({ kind: "strength", week: input.week, day: input.day, date: todayISO(), ...values })
+    .onConflictDoUpdate({
+      target: [sessions.kind, sessions.week, sessions.day],
+      targetWhere: sql`kind IN ('strength', 'conditioning')`,
+      set: values,
     })
-    .from(expenses)
-    .groupBy(expenses.weekStart)
-    .orderBy(desc(expenses.weekStart));
+    .returning({ id: sessions.id });
+  revalidatePath("/");
+  return row.id;
+}
 
-  return rows.filter((r) => r.weekStart !== thisWeek);
+export async function updateSessionMeta(
+  sessionId: string,
+  patch: { readiness?: Readiness; cmjCm?: number | null; bodyweight?: number | null },
+) {
+  const set: Partial<typeof sessions.$inferInsert> = {};
+  if (patch.readiness) set.readiness = patch.readiness;
+  if (patch.cmjCm !== undefined) set.cmjCm = patch.cmjCm == null ? null : String(patch.cmjCm);
+  if (patch.bodyweight !== undefined) set.bodyweight = patch.bodyweight == null ? null : String(patch.bodyweight);
+  if (Object.keys(set).length) await db.update(sessions).set(set).where(eq(sessions.id, sessionId));
+}
+
+export async function saveSet(input: {
+  sessionId: string;
+  exerciseKey: string;
+  exerciseName: string;
+  setNumber: number;
+  weightKg: number | null;
+  reps: string | null;
+  rpe: number | null;
+  done: boolean;
+}) {
+  const values = {
+    weightKg: input.weightKg == null ? null : String(input.weightKg),
+    reps: input.reps,
+    rpe: input.rpe == null ? null : String(input.rpe),
+    done: input.done,
+    updatedAt: new Date(),
+  };
+  await db
+    .insert(setLogs)
+    .values({ sessionId: input.sessionId, exerciseKey: input.exerciseKey, exerciseName: input.exerciseName, setNumber: input.setNumber, ...values })
+    .onConflictDoUpdate({ target: [setLogs.sessionId, setLogs.exerciseKey, setLogs.setNumber], set: values });
+}
+
+export async function saveExerciseNote(sessionId: string, exerciseKey: string, note: string) {
+  const text = note.trim();
+  if (!text) {
+    await db.delete(exerciseNotes).where(and(eq(exerciseNotes.sessionId, sessionId), eq(exerciseNotes.exerciseKey, exerciseKey)));
+    return;
+  }
+  await db
+    .insert(exerciseNotes)
+    .values({ sessionId, exerciseKey, note: text })
+    .onConflictDoUpdate({ target: [exerciseNotes.sessionId, exerciseNotes.exerciseKey], set: { note: text } });
+}
+
+export async function completeSession(sessionId: string, input: { sessionRpe: number | null; durationMin: number | null; notes: string | null }) {
+  await db
+    .update(sessions)
+    .set({
+      status: "completed",
+      completedAt: new Date(),
+      sessionRpe: input.sessionRpe == null ? null : String(input.sessionRpe),
+      durationMin: input.durationMin,
+      notes: input.notes?.trim() || null,
+    })
+    .where(eq(sessions.id, sessionId));
+  revalidatePath("/", "layout");
+}
+
+export async function deleteSession(sessionId: string, redirectTo = "/") {
+  await db.delete(sessions).where(eq(sessions.id, sessionId));
+  revalidatePath("/", "layout");
+  redirect(redirectTo);
+}
+
+// ─── Conditioning & mat ───────────────────────────────────────────────────────
+
+export async function saveConditioning(formData: FormData) {
+  const week = Number(formData.get("week"));
+  const day = formData.get("day") === "optional" ? "optional" : "main";
+  const values = {
+    date: strOrNull(formData.get("date")) ?? todayISO(),
+    status: "completed" as const,
+    completedAt: new Date(),
+    protocol: strOrNull(formData.get("protocol")),
+    durationMin: numOrNull(formData.get("durationMin")),
+    avgHr: numOrNull(formData.get("avgHr")),
+    maxHr: numOrNull(formData.get("maxHr")),
+    sessionRpe: strOrNull(formData.get("sessionRpe")),
+    notes: strOrNull(formData.get("notes")),
+  };
+  await db
+    .insert(sessions)
+    .values({ kind: "conditioning", week, day, ...values })
+    .onConflictDoUpdate({
+      target: [sessions.kind, sessions.week, sessions.day],
+      targetWhere: sql`kind IN ('strength', 'conditioning')`,
+      set: values,
+    });
+  revalidatePath("/", "layout");
+  redirect(`/conditioning/${week}?saved=${day}`);
+}
+
+export async function saveMatSession(formData: FormData) {
+  const startDate = String(formData.get("startDate"));
+  const date = strOrNull(formData.get("date")) ?? todayISO();
+  const id = strOrNull(formData.get("id"));
+  const values = {
+    date,
+    week: programWeek(startDate, date),
+    status: "completed" as const,
+    completedAt: new Date(),
+    protocol: strOrNull(formData.get("protocol")),
+    durationMin: numOrNull(formData.get("durationMin")),
+    sessionRpe: strOrNull(formData.get("sessionRpe")),
+    notes: strOrNull(formData.get("notes")),
+  };
+  if (id) await db.update(sessions).set(values).where(eq(sessions.id, id));
+  else await db.insert(sessions).values({ kind: "mat", ...values });
+  revalidatePath("/", "layout");
+  redirect("/?saved=mat");
 }
 
 // ─── Settings ─────────────────────────────────────────────────────────────────
 
-export async function getSettings() {
-  const rows = await db.select().from(settings).where(eq(settings.id, 1));
-  if (rows.length === 0) {
-    await db.insert(settings).values({ id: 1, weeklyBudget: "500" });
-    return { weeklyBudget: 500 };
+export async function saveSettings(formData: FormData) {
+  const values = {
+    startDate: strOrNull(formData.get("startDate")) ?? "2026-12-14",
+    bodyweight: strOrNull(formData.get("bodyweight")),
+    squat1rm: strOrNull(formData.get("squat")),
+    deadlift1rm: strOrNull(formData.get("deadlift")),
+    bench1rm: strOrNull(formData.get("bench")),
+    hangSnatch1rm: strOrNull(formData.get("hangSnatch")),
+    hangClean1rm: strOrNull(formData.get("hangClean")),
+    updatedAt: new Date(),
+  };
+  await db.insert(settings).values({ id: 1, ...values }).onConflictDoUpdate({ target: settings.id, set: values });
+  revalidatePath("/", "layout");
+  redirect("/settings?saved=1");
+}
+
+// ─── Weekly review ────────────────────────────────────────────────────────────
+
+export async function runReviewNow(week: number): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await generateWeeklyReview(week, "manual");
+    revalidatePath("/review");
+    return { ok: true };
+  } catch (err) {
+    console.error("[review]", err);
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
-  return { weeklyBudget: parseFloat(rows[0].weeklyBudget) };
 }
 
-export async function updateBudget(budget: number) {
-  await db
-    .insert(settings)
-    .values({ id: 1, weeklyBudget: String(budget) })
-    .onConflictDoUpdate({
-      target: settings.id,
-      set: { weeklyBudget: String(budget), updatedAt: new Date() },
-    });
-  revalidatePath("/");
-  revalidatePath("/settings");
-}
+// ─── Login ────────────────────────────────────────────────────────────────────
 
-// ─── Recurring Expenses ───────────────────────────────────────────────────────
-
-export type RecurringInput = {
-  name: string;
-  amount: number;
-  frequency: "biweekly" | "monthly";
-  category: string;
-};
-
-export async function getRecurringExpenses() {
-  return db.select().from(recurringExpenses).orderBy(recurringExpenses.createdAt);
-}
-
-export async function createRecurringExpense(input: RecurringInput) {
-  await db.insert(recurringExpenses).values({
-    name: input.name,
-    amount: String(input.amount),
-    frequency: input.frequency,
-    category: input.category,
+export async function login(_prev: { error?: string } | undefined, formData: FormData) {
+  const passcode = String(formData.get("passcode") ?? "").trim();
+  const expected = process.env.APP_PASSCODE;
+  if (!expected || passcode !== expected) return { error: "Wrong passcode" };
+  (await cookies()).set(AUTH_COOKIE, await authToken(expected), {
+    httpOnly: true,
+    secure: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 60 * 60 * 24 * 365,
   });
-  revalidatePath("/settings");
-  revalidatePath("/");
-}
-
-export async function deleteRecurringExpense(id: string) {
-  await db.delete(recurringExpenses).where(eq(recurringExpenses.id, id));
-  revalidatePath("/settings");
-  revalidatePath("/");
-}
-
-/**
- * Returns the total weekly amortised cost of all recurring expenses:
- * - biweekly: amount / 2
- * - monthly:  amount * 12 / 52
- */
-export async function getAmortizedWeeklyCost(): Promise<number> {
-  const rows = await db.select().from(recurringExpenses);
-  return rows.reduce((sum, r) => {
-    const amount = parseFloat(r.amount);
-    return sum + (r.frequency === "biweekly" ? amount / 2 : (amount * 12) / 52);
-  }, 0);
-}
-
-// ─── Monthly Summaries (for Stats page) ───────────────────────────────────────
-
-export type MonthlySummary = {
-  month: string;        // "Ene 2026"
-  monthKey: string;     // "2026-01"
-  variableTotal: number;
-  fixedTotal: number;
-  totalSpent: number;   // variableTotal + fixedTotal
-  monthlyBudget: number;
-  savings: number;
-  byCategory: { category: string; total: number }[];
-};
-
-export async function getMonthlySummaries(monthsBack = 6): Promise<MonthlySummary[]> {
-  const { weeklyBudget } = await getSettings();
-  const monthlyBudget = weeklyBudget * 52 / 12;
-
-  const recurringRows = await db.select().from(recurringExpenses);
-  const monthlyFixed = recurringRows.reduce((sum, r) => {
-    const amount = parseFloat(r.amount);
-    return sum + (r.frequency === "biweekly" ? amount * 2 : amount);
-  }, 0);
-
-  const earliestResult = await db
-    .select({ minDate: sql<string>`min(${expenses.date})` })
-    .from(expenses);
-  const earliestMonthKey = earliestResult[0]?.minDate
-    ? format(new Date(earliestResult[0].minDate + "T12:00:00"), "yyyy-MM")
-    : null;
-
-  const summaries: MonthlySummary[] = [];
-
-  for (let i = monthsBack - 1; i >= 0; i--) {
-    const ref = subMonths(new Date(), i);
-    const monthStart = format(startOfMonth(ref), "yyyy-MM-dd");
-    const monthEnd = format(endOfMonth(ref), "yyyy-MM-dd");
-    const monthKey = format(ref, "yyyy-MM");
-    const monthLabel = format(ref, "MMM yyyy");
-
-    const rows = await db
-      .select({
-        category: expenses.category,
-        total: sql<string>`coalesce(sum(${expenses.price}), 0)`,
-      })
-      .from(expenses)
-      .where(
-        sql`${expenses.date} >= ${monthStart} and ${expenses.date} <= ${monthEnd}`
-      )
-      .groupBy(expenses.category);
-
-    const variableTotal = rows.reduce((s, r) => s + parseFloat(r.total), 0);
-
-    // Skip months before the user started using the app
-    if (variableTotal === 0 && earliestMonthKey !== null && monthKey < earliestMonthKey) {
-      continue;
-    }
-
-    const byCategory = rows.map((r) => ({ category: r.category, total: parseFloat(r.total) }));
-    const totalSpent = variableTotal + monthlyFixed;
-    const savings = monthlyBudget - monthlyFixed - variableTotal;
-
-    summaries.push({
-      month: monthLabel,
-      monthKey,
-      variableTotal,
-      fixedTotal: monthlyFixed,
-      totalSpent,
-      monthlyBudget,
-      savings,
-      byCategory,
-    });
-  }
-
-  return summaries;
+  redirect(safeNext(String(formData.get("next") ?? "")));
 }

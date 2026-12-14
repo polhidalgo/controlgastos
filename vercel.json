@@ -1,0 +1,12 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "regions": ["syd1"],
+  "schedules": {
+    "weekly-review": {
+      "schedule": "0 20 * * 0",
+      "timezone": "Australia/Brisbane",
+      "path": "/api/cron/weekly-review",
+      "requestMethod": "GET"
+    }
+  }
+}

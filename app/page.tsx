@@ -1,225 +1,280 @@
-﻿import { getExpensesByWeek, getWeeklyTotal, getSettings, deleteExpense, getAmortizedWeeklyCost } from "@/lib/actions";
-import { currentWeekStart } from "@/lib/weeks";
-import { getCategoryMeta } from "@/lib/weeks";
-import { format, parseISO, differenceInCalendarDays } from "date-fns";
 import Link from "next/link";
-import DonutChart from "./components/DonutChart";
-import StatCard from "./components/StatCard";
+import { differenceInCalendarDays, parseISO } from "date-fns";
+import { getReviews, getSettings, getWeekSessions } from "@/lib/data";
+import { dayOffset, planForOffset, prettyDate, programWeek, todayISO, weekDayDate, WEEKDAYS, DAY_OFFSET } from "@/lib/dates";
+import {
+  DAY_INFO,
+  getConditioningWeek,
+  getDayExercises,
+  getWeekMeta,
+  isMainLift,
+  plannedContacts,
+  targetLoad,
+  TOTAL_WEEKS,
+  type StrengthDay,
+} from "@/lib/program";
+import type { Session } from "@/db/schema";
+import VideoLink from "./components/VideoLink";
 
 export const dynamic = "force-dynamic";
 
-const CATEGORY_COLORS: Record<string, string> = {
-  Groceries: "#22c55e",
-  Restaurant: "#f97316",
-  Transport: "#3b82f6",
-  Coffee: "#f59e0b",
-  Entertainment: "#a855f7",
-  Health: "#ef4444",
-  Shopping: "#ec4899",
-  Utilities: "#14b8a6",
-  Other: "#71717a",
-};
+export default async function TodayPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
+  const [{ saved }, settings, reviews] = await Promise.all([searchParams, getSettings(), getReviews()]);
+  const today = todayISO();
+  const week = programWeek(settings.startDate, today);
 
-const ENTRY_ICON: Record<string, string> = {
-  photo: "📷",
-  screenshot: "📱",
-  manual: "✏️",
-  wallet: "💳",
-  bank: "🏦",
-};
-
-async function DeleteButton({ id }: { id: string }) {
-  async function action() {
-    "use server";
-    await deleteExpense(id);
+  if (week < 1) {
+    const days = differenceInCalendarDays(parseISO(settings.startDate), parseISO(today));
+    return (
+      <div className="space-y-4 animate-slide-up">
+        <Header title="Not started yet" subtitle={`Week 1 starts ${prettyDate(settings.startDate)} — in ${days} day${days === 1 ? "" : "s"}`} />
+        <Link href="/session/1/A" className="card block p-4">Preview Week 1 · Day A →</Link>
+      </div>
+    );
   }
-  return (
-    <form action={action}>
-      <button
-        type="submit"
-        className="w-8 h-8 flex items-center justify-center rounded-full text-zinc-700 hover:text-red-400 hover:bg-red-500/10 transition-all"
-        title="Delete"
-      >
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
-          <line x1="18" y1="6" x2="6" y2="18"/>
-          <line x1="6" y1="6" x2="18" y2="18"/>
-        </svg>
-      </button>
-    </form>
-  );
-}
 
-export default async function DashboardPage() {
-  const weekStart = currentWeekStart();
-  const [expenseList, total, { weeklyBudget }, amortizedWeekly] = await Promise.all([
-    getExpensesByWeek(weekStart),
-    getWeeklyTotal(weekStart),
-    getSettings(),
-    getAmortizedWeeklyCost(),
-  ]);
-
-  const effectiveTotal = total + amortizedWeekly;
-  const percentage = weeklyBudget > 0 ? Math.min((effectiveTotal / weeklyBudget) * 100, 100) : 0;
-  const overBudget = effectiveTotal > weeklyBudget;
-  const remaining = weeklyBudget - effectiveTotal;
-
-  const weekStartDate = parseISO(weekStart);
-  const weekEndDate = new Date(weekStartDate);
-  weekEndDate.setDate(weekEndDate.getDate() + 6);
-  const weekLabel = `${format(weekStartDate, "d MMM")} - ${format(weekEndDate, "d MMM")}`;
-
-  const daysElapsed = Math.max(1, differenceInCalendarDays(new Date(), weekStartDate) + 1);
-  const dailyAvg = total / daysElapsed;
-
-  const catTotals: Record<string, number> = {};
-  for (const exp of expenseList) {
-    const val = typeof exp.price === "string" ? parseFloat(exp.price) : Number(exp.price);
-    catTotals[exp.category] = (catTotals[exp.category] || 0) + val;
-  }
-  const donutData = Object.entries(catTotals)
-    .map(([name, value]) => ({ name, value, color: CATEGORY_COLORS[name] ?? "#71717a" }))
-    .sort((a, b) => b.value - a.value);
-
-  const barColor = overBudget ? "#ef4444" : percentage > 80 ? "#f59e0b" : "#3b82f6";
-
-  return (
-    <div className="space-y-4 animate-fade-in">
-
-      {/* Hero Budget Card */}
-      <div
-        className="relative rounded-3xl p-5 overflow-hidden border"
-        style={{ background: "#1a1a1a", borderColor: "#2a2a2a" }}
-      >
-        <div className="relative">
-          <div className="flex items-start justify-between mb-5">
-            <div>
-              <p className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest mb-0.5">Current week</p>
-              <p className="text-sm text-zinc-500">{weekLabel}</p>
-            </div>
-            {overBudget ? (
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full border" style={{ background: "rgba(239,68,68,0.1)", color: "#f87171", borderColor: "rgba(239,68,68,0.25)" }}>
-                Over budget
-              </span>
-            ) : (
-              <span className="text-xs font-semibold px-2.5 py-1 rounded-full border" style={{ background: "rgba(59,130,246,0.1)", color: "#60a5fa", borderColor: "rgba(59,130,246,0.25)" }}>
-                {Math.round(percentage)}% used
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-end justify-between mb-5">
-            <div>
-              <p className="text-zinc-600 text-xs mb-1">Spent</p>
-              <p className="font-bold tracking-tight leading-none" style={{ fontSize: "2.8rem", color: overBudget ? "#f87171" : "#f5f5f5" }}>
-                ${effectiveTotal.toFixed(2)}
-              </p>
-              {amortizedWeekly > 0 && (
-                <p className="text-[10px] text-zinc-600 mt-0.5">${total.toFixed(2)} variable + ${amortizedWeekly.toFixed(2)} fixed</p>
-              )}
-            </div>
-            <div className="text-right">
-              <p className="text-zinc-600 text-xs mb-1">Budget</p>
-              <p className="text-zinc-300 text-xl font-semibold">${weeklyBudget.toFixed(2)}</p>
-            </div>
-          </div>
-
-          <div className="w-full rounded-full h-[3px] mb-2" style={{ background: "#2a2a2a" }}>
-            <div
-              className="h-[3px] rounded-full transition-all duration-700"
-              style={{ width: `${percentage}%`, background: barColor }}
-            />
-          </div>
-
-          <div className="flex justify-between text-xs text-zinc-600">
-            {overBudget ? (
-              <span style={{ color: "#f87171" }}>Over by ${(effectiveTotal - weeklyBudget).toFixed(2)}</span>
-            ) : (
-              <span>Remaining <span className="text-white font-semibold">${remaining.toFixed(2)}</span></span>
-            )}
-            <span>{Math.round(percentage)}% of ${weeklyBudget.toFixed(2)}</span>
-          </div>
+  if (week > TOTAL_WEEKS) {
+    return (
+      <div className="space-y-4 animate-slide-up">
+        <Header title="Program complete 🎉" subtitle="8 weeks done. Check your progress and the weekly reviews." />
+        <div className="grid grid-cols-2 gap-3">
+          <Link href="/progress" className="btn btn-ghost">Progress</Link>
+          <Link href="/review" className="btn btn-primary">Reviews</Link>
         </div>
+        <p className="text-sm" style={{ color: "var(--muted)" }}>
+          Starting a new block? Update the start date and your new 1RMs in Settings.
+        </p>
+      </div>
+    );
+  }
+
+  const meta = getWeekMeta(week)!;
+  const sessions = await getWeekSessions(week);
+  const offset = dayOffset(settings.startDate, today);
+  const plan = planForOffset(offset);
+  const strength = (d: StrengthDay) => sessions.find((s) => s.kind === "strength" && s.day === d);
+  const mats = sessions.filter((s) => s.kind === "mat");
+  const condMain = sessions.find((s) => s.kind === "conditioning" && s.day === "main");
+  const pending = (["A", "B", "C"] as StrengthDay[]).filter(
+    (d) => DAY_OFFSET[d] < offset && strength(d)?.status !== "completed" && !(plan.type === "strength" && plan.day === d),
+  );
+  const lastReview = reviews[0];
+  const daysElapsed = differenceInCalendarDays(parseISO(today), parseISO(settings.startDate)) + 1;
+
+  return (
+    <div className="space-y-4 animate-slide-up">
+      <Header title={`Week ${week} of ${TOTAL_WEEKS}`} subtitle={`${meta.meso} · ${prettyDate(today)}`} />
+
+      <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "var(--surface-2)" }}>
+        <div className="h-full rounded-full" style={{ width: `${(daysElapsed / (TOTAL_WEEKS * 7)) * 100}%`, background: "var(--accent)" }} />
       </div>
 
-      {/* Stat Cards */}
-      <div className="grid grid-cols-2 gap-2.5 animate-slide-up stagger-1">
-        <StatCard label="Variable" value={`$${total.toFixed(0)}`} sub={`of $${weeklyBudget.toFixed(0)}`} />
-        <StatCard label="Daily avg" value={`$${dailyAvg.toFixed(0)}`} sub={`${daysElapsed} day${daysElapsed !== 1 ? "s" : ""}`} />
-        {amortizedWeekly > 0 ? (
-          <StatCard label="Fixed/wk" value={`$${amortizedWeekly.toFixed(0)}`} sub="amortized" />
-        ) : null}
-        <StatCard label="Expenses" value={String(expenseList.length)} sub="this week" />
-      </div>
+      {saved === "mat" && <Toast text="Mat session saved" />}
 
-      {/* Donut Chart */}
-      {donutData.length > 0 && (
-        <div
-          className="rounded-3xl p-4 border animate-slide-up stagger-2"
-          style={{ background: "#1a1a1a", borderColor: "#2a2a2a" }}
-        >
-          <p className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest mb-1">By category</p>
-          <DonutChart data={donutData} />
+      <WeekStrip week={week} offset={offset} startDate={settings.startDate} sessions={sessions} />
+
+      {plan.type === "strength" && (
+        <StrengthCard week={week} day={plan.day} session={strength(plan.day)} oneRms={settings.oneRms} today />
+      )}
+
+      {plan.type === "conditioning" && <ConditioningCard week={week} done={condMain} />}
+
+      {plan.type === "mat" && (
+        <div className="card p-4 space-y-3">
+          <div>
+            <p className="label">Today</p>
+            <h2 className="text-xl font-bold mt-0.5">Mat day</h2>
+            <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>
+              Your own mat plan.{plan.optionalConditioning ? " Optional conditioning fits today or Saturday." : ""}
+            </p>
+          </div>
+          <Link href="/mat" className="btn btn-primary w-full">+ Log mat session</Link>
+          {plan.optionalConditioning && (
+            <Link href={`/conditioning/${week}`} className="btn btn-ghost w-full">Optional conditioning</Link>
+          )}
         </div>
       )}
 
-      {/* Expense List */}
-      <div className="animate-slide-up stagger-3">
-        <div className="flex items-center justify-between mb-3">
-          <h2 className="text-[10px] font-bold text-zinc-600 uppercase tracking-widest">This week</h2>
-          <span className="text-xs text-zinc-700">{expenseList.length} expense{expenseList.length !== 1 ? "s" : ""}</span>
+      {plan.type === "rest" && (
+        <div className="card p-4">
+          <p className="label">Today</p>
+          <h2 className="text-xl font-bold mt-0.5">Rest day</h2>
+          <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>
+            Recover. The weekly review runs tonight at 8 pm.
+          </p>
         </div>
+      )}
 
-        {expenseList.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-16 text-center animate-scale-in">
-            <div
-              className="w-20 h-20 rounded-3xl flex items-center justify-center mb-4 text-4xl border"
-              style={{ background: "#1a1a1a", borderColor: "#2a2a2a" }}
-            >
-              🧾
-            </div>
-            <p className="text-zinc-400 font-semibold mb-1">No expenses this week</p>
-            <p className="text-zinc-600 text-sm mb-5">Start by logging your first expense</p>
-            <Link
-              href="/add"
-              className="bg-blue-500 hover:bg-blue-600 active:scale-95 text-white text-sm font-semibold px-5 py-2.5 rounded-xl transition-all"
-            >
-              Add expense
-            </Link>
-          </div>
-        ) : (
-          <ul className="space-y-2">
-            {expenseList.map((exp, i) => {
-              const cat = getCategoryMeta(exp.category);
-              const price = typeof exp.price === "string" ? parseFloat(exp.price) : Number(exp.price);
-              return (
-                <li
-                  key={exp.id}
-                  className="rounded-2xl px-4 py-3.5 flex items-center gap-3 border animate-slide-up"
-                  style={{ background: "#1a1a1a", borderColor: "#2a2a2a", animationDelay: `${i * 0.04}s` }}
-                >
-                  <div className={`w-10 h-10 rounded-xl flex items-center justify-center text-xl flex-shrink-0 ${cat.bg} ${cat.border} border`}>
-                    {cat.icon}
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5 mb-0.5">
-                      <span className={`text-xs font-semibold ${cat.text}`}>{exp.category}</span>
-                      <span className="text-zinc-700 text-xs">·</span>
-                      <span className="text-xs text-zinc-600">{ENTRY_ICON[exp.entryType]}</span>
-                    </div>
-                    <p className="text-xs text-zinc-600 truncate">
-                      {exp.description || format(parseISO(exp.date), "EEE d MMM")}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 flex-shrink-0">
-                    <span className="font-bold text-white text-base">${price.toFixed(2)}</span>
-                    <DeleteButton id={exp.id} />
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+      {pending.map((d) => (
+        <StrengthCard key={d} week={week} day={d} session={strength(d)} oneRms={settings.oneRms} />
+      ))}
+
+      <div className="grid grid-cols-2 gap-3">
+        <Link href="/mat" className="card p-3 text-sm font-semibold">
+          + Mat session
+          <span className="block text-xs font-normal mt-0.5" style={{ color: "var(--muted)" }}>
+            {mats.length} this week
+          </span>
+        </Link>
+        <Link href={`/conditioning/${week}`} className="card p-3 text-sm font-semibold">
+          Conditioning
+          <span className="block text-xs font-normal mt-0.5" style={{ color: "var(--muted)" }}>
+            {condMain ? "✓ done" : getConditioningWeek(week)?.system}
+          </span>
+        </Link>
       </div>
+
+      {lastReview && (
+        <Link href="/review" className="card p-4 flex items-center justify-between">
+          <div>
+            <p className="label">Weekly review</p>
+            <p className="font-semibold mt-0.5">Week {lastReview.week} analysis</p>
+          </div>
+          <span style={{ color: "var(--accent)" }}>→</span>
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function Header({ title, subtitle }: { title: string; subtitle: string }) {
+  return (
+    <div>
+      <h1 className="text-2xl font-bold">{title}</h1>
+      <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>{subtitle}</p>
+    </div>
+  );
+}
+
+function Toast({ text }: { text: string }) {
+  return (
+    <div className="rounded-xl px-3 py-2 text-sm font-semibold" style={{ background: "rgba(34,197,94,0.12)", color: "var(--green)" }}>
+      ✓ {text}
+    </div>
+  );
+}
+
+function WeekStrip({ week, offset, startDate, sessions }: { week: number; offset: number; startDate: string; sessions: Session[] }) {
+  const items = WEEKDAYS.map((label, i) => {
+    const p = planForOffset(i);
+    const date = weekDayDate(startDate, week, i);
+    let tag = "Rest";
+    let href: string | null = null;
+    let state: "done" | "progress" | "none" = "none";
+    if (p.type === "strength") {
+      tag = p.day;
+      href = `/session/${week}/${p.day}`;
+      const s = sessions.find((x) => x.kind === "strength" && x.day === p.day);
+      state = s ? (s.status === "completed" ? "done" : "progress") : "none";
+    } else if (p.type === "mat") {
+      tag = "Mat";
+      href = "/mat";
+      state = sessions.some((x) => x.kind === "mat" && x.date === date) ? "done" : "none";
+    } else if (p.type === "conditioning") {
+      tag = "Cond";
+      href = `/conditioning/${week}`;
+      state = sessions.some((x) => x.kind === "conditioning" && x.day === "main") ? "done" : "none";
+    }
+    return { label, tag, href, state, isToday: i === offset };
+  });
+
+  return (
+    <div className="grid grid-cols-7 gap-1.5">
+      {items.map((it) => {
+        const inner = (
+          <div
+            className="rounded-xl py-2 text-center border"
+            style={{
+              background: it.isToday ? "rgba(249,115,22,0.12)" : "var(--surface)",
+              borderColor: it.isToday ? "var(--accent)" : "var(--border)",
+            }}
+          >
+            <p className="text-[10px] font-semibold" style={{ color: "var(--muted)" }}>{it.label}</p>
+            <p className="text-sm font-bold mt-0.5">{it.tag}</p>
+            <p className="text-[11px] h-4" style={{ color: it.state === "done" ? "var(--green)" : "var(--amber)" }}>
+              {it.state === "done" ? "✓" : it.state === "progress" ? "●" : ""}
+            </p>
+          </div>
+        );
+        return it.href ? (
+          <Link key={it.label} href={it.href}>{inner}</Link>
+        ) : (
+          <div key={it.label}>{inner}</div>
+        );
+      })}
+    </div>
+  );
+}
+
+function StrengthCard({
+  week,
+  day,
+  session,
+  oneRms,
+  today,
+}: {
+  week: number;
+  day: StrengthDay;
+  session?: Session;
+  oneRms: Parameters<typeof targetLoad>[1];
+  today?: boolean;
+}) {
+  const list = getDayExercises(week, day);
+  const main = list.filter(isMainLift);
+  const done = session?.status === "completed";
+  return (
+    <div className="card p-4 space-y-3">
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="label">{today ? "Today" : `Catch up · planned ${DAY_INFO[day].weekday}`}</p>
+          <h2 className="text-xl font-bold mt-0.5">Day {day}</h2>
+          <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>{DAY_INFO[day].focus}</p>
+        </div>
+        {done && <span className="chip" style={{ color: "var(--green)" }}>✓ Done</span>}
+      </div>
+      <ul className="space-y-1.5">
+        {main.map((ex) => {
+          const t = targetLoad(ex, oneRms);
+          return (
+            <li key={ex.key} className="flex items-center justify-between gap-2 text-sm">
+              <span className="truncate">{ex.name}</span>
+              <span className="flex items-center gap-2 shrink-0">
+                <span style={{ color: "var(--muted)" }}>
+                  {ex.setsLabel}×{ex.reps}
+                  {t ? ` · ${t} kg` : ""}
+                </span>
+                <VideoLink url={ex.video} compact />
+              </span>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-xs" style={{ color: "var(--muted)" }}>
+        {list.length} exercises · {plannedContacts(week, day)} jump contacts · 60–70 min
+      </p>
+      <Link href={`/session/${week}/${day}`} className={`btn w-full ${done ? "btn-ghost" : "btn-primary"}`}>
+        {done ? "View session" : session ? "Continue session" : "Start session"}
+      </Link>
+    </div>
+  );
+}
+
+function ConditioningCard({ week, done }: { week: number; done?: Session }) {
+  const c = getConditioningWeek(week)!;
+  return (
+    <div className="card p-4 space-y-3">
+      <div className="flex items-start justify-between">
+        <div>
+          <p className="label">Today · Conditioning</p>
+          <h2 className="text-xl font-bold mt-0.5">{c.system}</h2>
+        </div>
+        {done && <span className="chip" style={{ color: "var(--green)" }}>✓ Done</span>}
+      </div>
+      <p className="text-sm">{c.main}</p>
+      <p className="text-xs" style={{ color: "var(--muted)" }}>Alternative: {c.alternative}</p>
+      <Link href={`/conditioning/${week}`} className={`btn w-full ${done ? "btn-ghost" : "btn-primary"}`}>
+        {done ? "View" : "Log conditioning"}
+      </Link>
     </div>
   );
 }

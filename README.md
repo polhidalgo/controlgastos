@@ -1,0 +1,49 @@
+# S&C Program
+
+Mobile-first web app to run an 8-week strength & conditioning program for wrestling and grappling (Charles Allan Price's method): what's on today, set-by-set logging with RPE and the daily traffic light, Charles' YouTube videos for every exercise, progress charts, and a weekly review written by a Groq-powered coach agent.
+
+> This repo used to hold ControlGastos. The last version of that app is tagged `controlgastos-final`.
+
+## Stack
+
+- Next.js 15 (App Router, server actions) + React 19 + Tailwind 4
+- Neon Postgres (project `sc-program`, Sydney) via Drizzle ORM (`neon-http`)
+- Groq (`openai/gpt-oss-120b`, falling back to `llama-3.3-70b-versatile`) for the weekly review
+- Vercel (region `syd1`), weekly schedule in `vercel.json`
+
+## How it works
+
+| Page | What it does |
+|---|---|
+| `/` Today | Week N of 8, today's session from the template (Mon A, Wed B, Fri C, Sat conditioning, Tue/Thu mat), catch-up for missed days |
+| `/session/[week]/[day]` | Logger: traffic light + CMJ + bodyweight, sets (kg / reps / RPE / ✓), target loads from % × 1RM, last time + progression hint, rest timer, notes, session RPE |
+| `/conditioning/[week]` | The week's energy-system session (main / alternative / optional) and its log |
+| `/mat` | Quick mat-session log (type, minutes, RPE) |
+| `/program`, `/guide` | 8-week overview and the program rules, mesocycles, standards, protocols |
+| `/progress` | e1RM per lift, weekly load (RPE × min), jump contacts vs plan, CMJ and bodyweight |
+| `/review` | Weekly reviews + "Run review now" |
+| `/settings` | Start date, bodyweight and 1RMs |
+
+The program itself is static data in `lib/program-data.json` (392 exercise rows, translated from the original workbook by `scripts/extract_program.py`). Everything logged lives in Postgres.
+
+**Weekly review**: every Sunday 20:00 Brisbane the `weekly-review` schedule calls `GET /api/cron/weekly-review` (protected by `CRON_SECRET`). `lib/review.ts` builds a compact summary of the week (prescription vs logged sets, contacts, traffic lights, CMJ, conditioning, mat load, e1RM trend, next week's plan, last week's recommendations) and sends it to Groq. The result is stored in `weekly_reviews` and shown on `/review`.
+
+## Environment variables
+
+| Name | What |
+|---|---|
+| `SC_DATABASE_URL` | Neon connection string (`sc-program`). The older `DATABASE_URL` in the Vercel project is ControlGastos' database and is not used |
+| `GROQ_API_KEY` | Groq key for the weekly review |
+| `GROQ_REVIEW_MODEL` | Optional: model tried first |
+| `APP_PASSCODE` | Passcode for the login screen (if unset, the app is open) |
+| `CRON_SECRET` | Random string (≥16 chars) Vercel sends to the scheduled route |
+
+## Local development
+
+```bash
+npm install
+cp .env.example .env.local   # fill in the values
+npm run dev
+```
+
+Schema: `db/migrations/0001_init.sql` (already applied to Neon). `db/schema.ts` mirrors it for Drizzle.

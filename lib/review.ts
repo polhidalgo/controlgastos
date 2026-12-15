@@ -2,7 +2,7 @@ import "server-only";
 import { db } from "@/db";
 import { weeklyReviews } from "@/db/schema";
 import { getAllExerciseNotes, getAllSessions, getAllSetLogs, getReview, getSettings } from "./data";
-import { prettyDate, weekStartDate } from "./dates";
+import { DAY_OFFSET, prettyDate, todayISO, weekDayDate, weekStartDate } from "./dates";
 import { completeWithFallback } from "./groq";
 import { hardMinutes } from "./fit-import";
 import { cmjBlock, exerciseContext, indexOccurrences } from "./review-history";
@@ -49,6 +49,9 @@ Write a detailed weekly analysis in English, in Markdown, using exactly these se
 
 Guidelines:
 - Use only the data provided. If something wasn't logged, say so briefly instead of guessing.
+- Sessions marked "still to come" haven't happened yet: they are not missed and don't count against compliance. Jump contacts are planned per day; compare each day with its own target.
+- Stay inside the program: never add exercises, sets or jump contacts beyond the plan (the planned contacts are a ceiling). Your levers are the program's own: load (repeat / +2.5–3 kg / reduce), dropping sets or contacts, swapping optional conditioning for rest, and substitutions he already chose.
+- Give kg only where there is data (a logged load or a % target); otherwise say "work up by RPE".
 - Be specific: for each main lift and weightlifting movement, compare the logged loads and RPE with the prescription and with previous weeks (e1RM %, top set, rule applied or not), and give exact kg for next week's main lifts (round to 2.5 kg).
 - In "Jumps & power", read the CMJ trend against baseline and last week. In "Your notes", answer each note of this week in one bullet (what it means and what to do); if there are none, say so in one line.
 - In "Next week", list concrete actions as bullets (loads, sets to keep or cut, contacts, conditioning choice, anything to watch).
@@ -114,14 +117,17 @@ export async function buildWeekSummary(week: number): Promise<string> {
   lines.push(
     `Athlete: bodyweight ${settings.bodyweight ?? "?"} kg. 1RMs used for % targets: squat ${settings.oneRms.squat ?? "?"}, deadlift ${settings.oneRms.deadlift ?? "?"}, bench ${settings.oneRms.bench ?? "?"}, hang power snatch ${settings.oneRms.hangSnatch ?? "?"}, hang power clean ${settings.oneRms.hangClean ?? "not set"} kg.`,
   );
-  lines.push(`Planned jump contacts this week: ${meta?.contacts.total} (drop height: ${meta?.dropHeight}).`);
+  lines.push(`Planned jump contacts this week: ${meta?.contacts.total} (A ${meta?.contacts.A}, B ${meta?.contacts.B}, C ${meta?.contacts.C}; drop height: ${meta?.dropHeight}).`);
+  const today = todayISO();
+  lines.push(`Review written on ${prettyDate(today)}. Anything planned after today hasn't happened yet.`);
 
   // Strength days
   let strengthLoad = 0;
   for (const day of ["A", "B", "C"] as StrengthDay[]) {
     const session = weekSessions.find((s) => s.kind === "strength" && s.day === day);
     if (!session) {
-      lines.push(`\n## Day ${day} — NOT DONE`);
+      const planned = weekDayDate(settings.startDate, week, DAY_OFFSET[day]);
+      lines.push(planned > today ? `\n## Day ${day} — still to come (planned ${prettyDate(planned)})` : `\n## Day ${day} — NOT DONE`);
       continue;
     }
     const sets = allSets.filter((s) => s.sessionId === session.id).map(toLogged);
@@ -166,7 +172,9 @@ export async function buildWeekSummary(week: number): Promise<string> {
     lines.push(
       s
         ? `- ${day}: ${prettyDate(s.date)} · "${s.protocol ?? "?"}" · ${s.durationMin ?? "?"} min · avg HR ${s.avgHr ?? "?"} · max HR ${s.maxHr ?? "?"} · RPE ${cleanNum(s.sessionRpe) ?? "?"}${hrDetail(s)}${s.notes ? ` · notes: ${s.notes}` : ""}`
-        : `- ${day}: not done`,
+        : weekDayDate(settings.startDate, week, DAY_OFFSET.COND) > today
+          ? `- ${day}: still to come (planned ${prettyDate(weekDayDate(settings.startDate, week, DAY_OFFSET.COND))})`
+          : `- ${day}: not done`,
     );
   }
 

@@ -275,10 +275,10 @@ export default function SessionLogger(props: Props) {
                             );
                           })}
                           <div className="flex items-center gap-2 pt-2">
-                            <button type="button" className="pill !py-1 !px-3 text-xs" onClick={() => setExtraSets((p) => ({ ...p, [ex.key]: (p[ex.key] ?? 0) + 1 }))}>
+                            <button type="button" className="pill !py-1.5 !px-3.5 text-xs min-h-9" onClick={() => setExtraSets((p) => ({ ...p, [ex.key]: (p[ex.key] ?? 0) + 1 }))}>
                               + Set
                             </button>
-                            <button type="button" className="pill !py-1 !px-3 text-xs" data-active={Boolean(notes[ex.key])} onClick={() => setOpenNotes((p) => ({ ...p, [ex.key]: !p[ex.key] }))}>
+                            <button type="button" className="pill !py-1.5 !px-3.5 text-xs min-h-9" data-active={Boolean(notes[ex.key])} onClick={() => setOpenNotes((p) => ({ ...p, [ex.key]: !p[ex.key] }))}>
                               {notes[ex.key] ? "✎ Note" : "+ Note"}
                             </button>
                           </div>
@@ -380,7 +380,7 @@ function StartCard({ defaultBw, onStart, busy }: { defaultBw: number | null; onS
   const [cmjVideo, setCmjVideo] = useState(false);
   return (
     <div className="card card-featured p-5 space-y-4 relative overflow-hidden">
-      <Art name="kettlebell" className="absolute right-3 top-3 w-16 animate-float pointer-events-none" />
+      <Art name="kettlebell" className="absolute right-3 top-3 w-16 pointer-events-none" />
       <div className="pr-16">
         <span className="badge-yellow">Step 1</span>
         <p className="text-xl font-extrabold tracking-tight mt-2 leading-tight">How did the 3 nasal minutes feel?</p>
@@ -452,50 +452,49 @@ function StatusBar(props: {
   const r = props.session.readiness;
   const pct = Math.min(100, (props.doneSets / Math.max(1, props.totalSets)) * 100);
   return (
-    <div className="sticky top-[4.1rem] lg:static z-30 rounded-[1.4rem] p-4 space-y-3 shadow-[0_18px_40px_-24px_rgba(0,0,0,0.6)]" style={{ background: "var(--sidebar)", color: "#fff" }}>
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex gap-1.5 rounded-full p-1" style={{ background: "rgba(255,255,255,0.08)" }}>
+    <div className="sticky top-[4.1rem] lg:static z-30 rounded-[1.25rem] px-3 pt-2.5 pb-3 space-y-2 shadow-[0_18px_40px_-24px_rgba(0,0,0,0.6)]" style={{ background: "var(--sidebar)", color: "#fff" }}>
+      <div className="flex items-center gap-2">
+        <div className="flex gap-1 rounded-full p-1 shrink-0" style={{ background: "rgba(255,255,255,0.08)" }}>
           {(Object.keys(READINESS_INFO) as Readiness[]).map((x) => (
             <button
               key={x}
               type="button"
               onClick={() => props.onReadiness(x)}
-              className="w-7 h-7 rounded-full border-2 transition-transform active:scale-90"
-              style={{ background: r === x ? READINESS_INFO[x].color : "transparent", borderColor: READINESS_INFO[x].color, transform: r === x ? "scale(1.08)" : undefined }}
+              className="w-8 h-8 rounded-full border-2 transition-transform active:scale-90"
+              style={{ background: r === x ? READINESS_INFO[x].color : "transparent", borderColor: READINESS_INFO[x].color, transform: r === x ? "scale(1.06)" : undefined }}
               aria-label={`Traffic light ${x}`}
+              aria-pressed={r === x}
             />
           ))}
         </div>
-        <div className="flex items-center gap-1.5 min-w-0">
-        <button
-          type="button"
-          onClick={props.onCmj}
-          className="text-[11px] font-bold rounded-full px-2.5 py-1 tabular-nums whitespace-nowrap"
-          style={{ background: "rgba(255,255,255,0.1)" }}
-          aria-label={props.session.cmjCm ? `CMJ ${props.session.cmjCm} cm, measure again` : "Add CMJ"}
-        >
-          📹 {props.session.cmjCm ? `${props.session.cmjCm} cm` : "CMJ"}
-        </button>
-        <span
-          className="text-[11px] font-bold rounded-full px-2.5 py-1 truncate"
-          style={props.error ? { background: "var(--red)" } : props.session.status === "completed" ? { background: "var(--yellow)", color: "var(--ink)" } : { background: "rgba(255,255,255,0.1)" }}
-        >
-          {props.error ? `⚠ ${props.error}` : props.pending ? "Saving…" : props.session.status === "completed" ? "✓ Completed" : "Saved"}
-        </span>
+        <p className="flex-1 min-w-0 text-center leading-none">
+          <span className="text-2xl font-extrabold tabular-nums">{props.doneSets}</span>
+          <span className="text-xs font-bold opacity-60">/{props.totalSets} sets</span>
+          <span className="block text-[11px] font-bold opacity-60 tabular-nums mt-1">
+            {props.contacts}/{props.plannedContacts} contacts
+          </span>
+        </p>
+        <div className="flex flex-col items-end gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={props.onCmj}
+            className="text-[11px] font-bold rounded-full px-2.5 py-1 tabular-nums whitespace-nowrap"
+            style={{ background: "rgba(255,255,255,0.12)" }}
+            aria-label={props.session.cmjCm ? `CMJ ${props.session.cmjCm} cm, measure again` : "Add CMJ"}
+          >
+            📹 {props.session.cmjCm ? `${props.session.cmjCm} cm` : "CMJ"}
+          </button>
+          <span
+            className="text-[11px] font-bold rounded-full px-2.5 py-1 truncate max-w-[7.5rem]"
+            style={props.error ? { background: "var(--red)" } : props.session.status === "completed" ? { background: "var(--yellow)", color: "var(--ink)" } : { background: "rgba(255,255,255,0.12)" }}
+            role="status"
+          >
+            {props.error ? `⚠ ${props.error}` : props.pending ? "Saving…" : props.session.status === "completed" ? "✓ Completed" : "✓ Saved"}
+          </span>
         </div>
       </div>
-      <div className="flex items-end justify-between">
-        <p>
-          <span className="text-3xl font-extrabold tabular-nums">{props.doneSets}</span>
-          <span className="text-sm font-bold opacity-60">/{props.totalSets} sets</span>
-        </p>
-        <p className="text-right">
-          <span className="text-xl font-extrabold tabular-nums">{props.contacts}</span>
-          <span className="text-xs font-bold opacity-60">/{props.plannedContacts} contacts</span>
-        </p>
-      </div>
-      <div className="h-2.5 rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,0.12)" }}>
-        <div className="h-full rounded-full transition-[width] duration-500 bar-stripes" style={{ width: `${pct}%`, backgroundColor: "var(--yellow)" }} />
+      <div className="h-1.5 rounded-full overflow-hidden" style={{ background: "rgba(255,255,255,0.12)" }}>
+        <div className="h-full rounded-full transition-[width] duration-500" style={{ width: `${pct}%`, backgroundColor: "var(--yellow)" }} />
       </div>
     </div>
   );
@@ -529,12 +528,23 @@ function FinishCard({
   onFinish: (input: { sessionRpe: number | null; durationMin: number | null; notes: string | null }) => void;
   onDelete: () => void;
 }) {
-  const elapsed = Math.round((Date.now() - new Date(session.createdAt).getTime()) / 60000);
+  const done = session.status === "completed";
+  // Minutes since the session started (traffic light), kept live until you finish; blank past 4 h (left open).
+  const elapsedNow = () => {
+    const m = Math.round((Date.now() - new Date(session.createdAt).getTime()) / 60000);
+    return m > 0 && m < 240 ? String(m) : "";
+  };
   const [rpe, setRpe] = useState(session.sessionRpe ?? "");
-  const [duration, setDuration] = useState(session.durationMin != null ? String(session.durationMin) : elapsed > 0 && elapsed < 240 ? String(elapsed) : "");
+  const [duration, setDuration] = useState(session.durationMin != null ? String(session.durationMin) : done ? "" : elapsedNow());
+  const [durationEdited, setDurationEdited] = useState(session.durationMin != null);
+  useEffect(() => {
+    if (done || durationEdited) return;
+    const id = setInterval(() => setDuration(elapsedNow()), 30_000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [done, durationEdited]);
   const [notes, setNotes] = useState(session.notes ?? "");
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const done = session.status === "completed";
 
   return (
     <div className="card p-5 space-y-4">
@@ -557,7 +567,16 @@ function FinishCard({
       </div>
       <label className="block space-y-1">
         <span className="label">Duration (min)</span>
-        <input className="input" inputMode="numeric" value={duration} onChange={(e) => setDuration(e.target.value)} />
+        <input
+          className="input"
+          inputMode="numeric"
+          value={duration}
+          onChange={(e) => {
+            setDuration(e.target.value);
+            setDurationEdited(true);
+          }}
+        />
+        {!done && !durationEdited && duration && <span className="text-xs" style={{ color: "var(--muted)" }}>Running clock since you picked the traffic light</span>}
       </label>
       <label className="block space-y-1">
         <span className="label">Notes</span>
@@ -566,7 +585,10 @@ function FinishCard({
       <button
         type="button"
         className="btn btn-yellow w-full text-lg"
-        onClick={() => onFinish({ sessionRpe: rpe ? Number(rpe) : null, durationMin: duration ? Number(duration) : null, notes: notes || null })}
+        onClick={() => {
+          const minutes = !done && !durationEdited ? elapsedNow() : duration;
+          onFinish({ sessionRpe: rpe ? Number(rpe) : null, durationMin: minutes ? Number(minutes) : null, notes: notes || null });
+        }}
       >
         {done ? "Update" : "Finish session"}
       </button>
@@ -581,6 +603,9 @@ function FinishCard({
     </div>
   );
 }
+
+const restLabel = (sec: number) =>
+  sec < 60 ? `${sec} s` : sec % 60 === 0 ? `${sec / 60} min` : `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")} min`;
 
 function RestTimer({ timer, onClose }: { timer: { endsAt: number; total: number }; onClose: () => void }) {
   const [now, setNow] = useState(Date.now());
@@ -610,7 +635,7 @@ function RestTimer({ timer, onClose }: { timer: { endsAt: number; total: number 
         <span className="relative text-[10px]">⏱</span>
       </span>
       <span className="tabular-nums text-2xl font-extrabold">{left === 0 ? "Go!" : `${mm}:${ss}`}</span>
-      <span className="text-xs font-semibold opacity-80">{left === 0 ? "Rest done · tap to close" : `rest ${Math.round(timer.total / 60 * 10) / 10} min · tap to stop`}</span>
+      <span className="text-xs font-semibold opacity-80">{left === 0 ? "Rest done · tap to close" : `rest ${restLabel(timer.total)} · tap to stop`}</span>
     </button>
   );
 }

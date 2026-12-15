@@ -27,7 +27,7 @@ export async function completeWithFallback(system: string, user: string): Promis
       const res = await getGroq().chat.completions.create({
         model,
         temperature: 0.4,
-        max_completion_tokens: 3000,
+        max_completion_tokens: 8000,
         ...(model.startsWith("openai/gpt-oss") ? { reasoning_effort: "medium" as const } : {}),
         messages: [
           { role: "system", content: system },

@@ -100,6 +100,22 @@ export async function getAllSetLogs(): Promise<(SetLog & { date: string; week: n
   return rows.map((r) => ({ ...r.log, date: r.date, week: r.week, day: r.day }));
 }
 
+/** Every exercise note with the week/day/date of its session (for the weekly review). */
+export async function getAllExerciseNotes() {
+  return db
+    .select({
+      sessionId: exerciseNotes.sessionId,
+      exerciseKey: exerciseNotes.exerciseKey,
+      note: exerciseNotes.note,
+      week: sessions.week,
+      day: sessions.day,
+      date: sessions.date,
+    })
+    .from(exerciseNotes)
+    .innerJoin(sessions, eq(exerciseNotes.sessionId, sessions.id))
+    .orderBy(asc(sessions.date));
+}
+
 export async function getReviews() {
   return db.select().from(weeklyReviews).orderBy(desc(weeklyReviews.week));
 }

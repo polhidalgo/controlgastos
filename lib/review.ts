@@ -1,10 +1,11 @@
 import "server-only";
 import { db } from "@/db";
 import { weeklyReviews } from "@/db/schema";
-import { getAllSessions, getAllSetLogs, getReview, getSettings } from "./data";
+import { getAllExerciseNotes, getAllSessions, getAllSetLogs, getReview, getSettings } from "./data";
 import { prettyDate, weekStartDate } from "./dates";
 import { completeWithFallback } from "./groq";
 import { hardMinutes } from "./fit-import";
+import { cmjBlock, exerciseContext, indexOccurrences } from "./review-history";
 import { cleanNum, contactsDone, e1rm, exerciseByKey, fmtKg, repCount, tonnage, type LoggedSet } from "./metrics";
 import {
   getConditioningWeek,
@@ -14,6 +15,7 @@ import {
   plannedContacts,
   targetLoad,
   TOTAL_WEEKS,
+  tracksLoad,
   WARMUP_BLOCK,
   type StrengthDay,
 } from "./program";
@@ -29,6 +31,12 @@ Program rules you must apply:
 - Sessions should last 60–70 min; if short on time, accessories go to 1–2 sets.
 - Mat and conditioning sessions imported from his Amazfit (Zepp) include heart rate: zones are % of his max HR (Z4–Z5 = ≥ 80 %) and TRIMP is Edwards' (minutes × zone). Use them to judge real intensity against the RPE he gave and against the planned energy system, and say when they disagree.
 
+How to use the history in the data:
+- Under each exercise, "previous:" lists the last times he did the same exercise (most recent first) and "vs W…:" compares this week with the last time. Compare like with like: e1RM already normalises reps and RPE, so use it across different rep schemes. Prescriptions change between mesocycles (weeks 4 and 7) and within them (reps go down, RPE up), so a different load for a different rep target, or a new exercise, is not a regression by itself. An e1RM change within about ±2–3 % is noise.
+- Call out clear regressions (e1RM down ≥ 3 %, or the same load and reps at a higher RPE) and new bests, and say whether the progression rule was applied ("rule:" lines). When something went down, look for a reason in the notes, the traffic light, the CMJ and the mat load before it.
+- CMJ: compare each reading with the baseline and with last week. One reading per session carries about ±5 % noise, so don't over-read a single drop; act on the FATIGUE FLAG (two readings ≥ 5 % under baseline, or three falling in a row) with the jump rule, and relate it to the mat load in the 48 h before.
+- Notes ("note:", "earlier notes:", session notes) are the athlete's own words and are true. They can record a substitution (then the logged sets belong to the substitute exercise — compare accordingly), loads he didn't type into the sets (e.g. "2x30kg DB"), pain, technique or equipment. Use them in the analysis, flag issues that repeat across weeks, and answer each note of this week.
+
 Write a detailed weekly analysis in English, in Markdown, using exactly these sections:
 ## Summary
 ## Compliance
@@ -36,13 +44,15 @@ Write a detailed weekly analysis in English, in Markdown, using exactly these se
 ## Jumps & power
 ## Conditioning & mat load
 ## Readiness & fatigue
+## Your notes
 ## Next week
 
 Guidelines:
 - Use only the data provided. If something wasn't logged, say so briefly instead of guessing.
-- Be specific: compare logged loads and RPE with the prescription for each main lift and weightlifting movement, comment on e1RM trends, and give exact kg for next week's main lifts (round to 2.5 kg).
+- Be specific: for each main lift and weightlifting movement, compare the logged loads and RPE with the prescription and with previous weeks (e1RM %, top set, rule applied or not), and give exact kg for next week's main lifts (round to 2.5 kg).
+- In "Jumps & power", read the CMJ trend against baseline and last week. In "Your notes", answer each note of this week in one bullet (what it means and what to do); if there are none, say so in one line.
 - In "Next week", list concrete actions as bullets (loads, sets to keep or cut, contacts, conditioning choice, anything to watch).
-- Use bullet points and short paragraphs; no tables. Around 500–700 words.
+- Use bullet points and short paragraphs; no tables. Around 600–900 words.
 - Do not give nutrition, calorie, macro or weight-cut advice — the athlete works with a nutritionist.`;
 
 type SetRow = Awaited<ReturnType<typeof getAllSetLogs>>[number];
@@ -81,12 +91,20 @@ function hrDetail(s: { source: string | null; hrZones: number[] | null; trimp: n
 
 /** Builds the compact text the agent reads for one program week. */
 export async function buildWeekSummary(week: number): Promise<string> {
-  const [settings, allSessions, allSets, prevReview] = await Promise.all([
+  const [settings, allSessions, allSets, allNotes, prevReview] = await Promise.all([
     getSettings(),
     getAllSessions(),
     getAllSetLogs(),
+    getAllExerciseNotes(),
     week > 1 ? getReview(week - 1) : Promise.resolve(undefined),
   ]);
+  // Only what happened up to the end of this week (a re-run of an old week mustn't see the future).
+  const bodyweightOf = new Map(allSessions.map((x) => [x.id, x.bodyweight != null ? Number(x.bodyweight) : settings.bodyweight]));
+  const pastSets = allSets
+    .filter((s) => s.week <= week)
+    .map((s) => ({ ...toLogged(s), sessionId: s.sessionId, week: s.week, day: s.day, date: s.date, bodyweight: bodyweightOf.get(s.sessionId) ?? null }));
+  const occurrences = indexOccurrences(pastSets);
+  const notes = allNotes.filter((n) => n.week <= week);
   const meta = getWeekMeta(week);
   const cond = getConditioningWeek(week);
   const weekSessions = allSessions.filter((s) => s.week === week);
@@ -129,6 +147,11 @@ export async function buildWeekSummary(week: number): Promise<string> {
       const prescription = `${ex.setsLabel}×${ex.reps} @ ${ex.intensity}${target ? `, target ${target} kg` : ""}`;
       const done = exSets.length ? `done ${exSets.length}/${ex.sets}: ${formatSets(exSets)}` : "not logged";
       lines.push(`- [${ex.block}] ${ex.name} — plan ${prescription} | ${done}`);
+      if (tracksLoad(ex)) lines.push(...exerciseContext(ex, session, occurrences, notes));
+      else {
+        const note = notes.find((n) => n.sessionId === session.id && n.exerciseKey === ex.key);
+        if (note) lines.push(`  note: "${note.note}"`);
+      }
     }
     lines.push(
       `Day ${day} totals: jump contacts ${contactsDone(sets)}/${plannedContacts(week, day)}, tonnage ${Math.round(tonnage(sets))} kg.`,
@@ -174,13 +197,9 @@ export async function buildWeekSummary(week: number): Promise<string> {
   for (const [name, values] of Object.entries(trend)) lines.push(`- ${name}: ${values.join(", ")}`);
   if (!Object.keys(trend).length) lines.push("- no data yet");
 
-  const cmj = allSessions
-    .filter((s) => s.kind === "strength" && s.cmjCm)
-    .reverse()
-    .map((s) => `W${s.week}${s.day} ${cleanNum(s.cmjCm)}`);
-  lines.push(`CMJ history (cm): ${cmj.length ? cmj.join(", ") : "not logged"}`);
+  lines.push(...cmjBlock(allSessions, week));
   const lights = allSessions
-    .filter((s) => s.kind === "strength" && s.readiness)
+    .filter((s) => s.kind === "strength" && s.readiness && s.week <= week)
     .reverse()
     .map((s) => `W${s.week}${s.day} ${s.readiness}`);
   lines.push(`Traffic light history: ${lights.length ? lights.join(", ") : "not logged"}`);

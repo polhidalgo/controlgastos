@@ -49,7 +49,8 @@ Write a detailed weekly analysis in English, in Markdown, using exactly these se
 
 Guidelines:
 - Use only the data provided. If something wasn't logged, say so briefly instead of guessing.
-- Sessions marked "still to come" haven't happened yet: they are not missed and don't count against compliance. Jump contacts are planned per day; compare each day with its own target.
+- Sessions marked "still to come" haven't happened yet: they are not missed and don't count against compliance (compliance = what was done out of what was planned up to today). Jump contacts are planned per day; compare each day with its own target.
+- Quote notes faithfully and don't attribute to a note anything it doesn't say.
 - Stay inside the program: never add exercises, sets or jump contacts beyond the plan (the planned contacts are a ceiling). Your levers are the program's own: load (repeat / +2.5–3 kg / reduce), dropping sets or contacts, swapping optional conditioning for rest, and substitutions he already chose.
 - Give kg only where there is data (a logged load or a % target); otherwise say "work up by RPE".
 - Be specific: for each main lift and weightlifting movement, compare the logged loads and RPE with the prescription and with previous weeks (e1RM %, top set, rule applied or not), and give exact kg for next week's main lifts (round to 2.5 kg).

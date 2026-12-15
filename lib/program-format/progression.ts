@@ -4,7 +4,8 @@ import "server-only";
 import { getAllExerciseNotes, getAllSessions, getAllSetLogs, getAllSwaps, getOneRmSets, getSettings, scopeSets } from "../data";
 import { prettyDate, programWeek, todayISO, weekDayDate, weekStartDate } from "../dates";
 import { contactsDone, tonnage, type LoggedSet } from "../metrics";
-import { estimateE1rm, floorHalf, oneRmKeyFor, ONE_RM_LIFTS, type LiftKind } from "../one-rm";
+import { estimateE1rm, floorHalf, type LiftKind } from "../one-rm";
+import type { ProgramModel } from "../program-model";
 import { setText, topSet } from "../review-history";
 import { exerciseKey, type ProgramDefinition } from "./definition";
 import { standardResults } from "./standards";
@@ -88,15 +89,17 @@ const num = (v: string | null | undefined) => (v == null || v === "" ? null : Nu
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const r1 = (n: number | null) => (n == null ? null : Math.round(n * 10) / 10);
 
-export async function buildProgression(def: ProgramDefinition): Promise<Progression> {
+export async function buildProgression(program: ProgramModel): Promise<Progression> {
+  const def: ProgramDefinition = program.def;
   const [settings, startSettings, sessions, setRows, notes, swaps, oneRmSets] = await Promise.all([
-    getSettings(),
-    getSettings({ beforeWeek: 1 }),
-    getAllSessions(),
-    getAllSetLogs(),
-    getAllExerciseNotes(),
-    getAllSwaps(),
-    getOneRmSets(),
+    // A finished program is measured at its end, not with the sets of the programs after it.
+    program.status === "active" ? getSettings({}, program) : getSettings({ untilWeek: def.weeks }, program),
+    getSettings({ beforeWeek: 1 }, program),
+    getAllSessions(program.id),
+    getAllSetLogs(program.id),
+    getAllExerciseNotes(program.id),
+    getAllSwaps(program.id),
+    getOneRmSets(program.lifts.flatMap((l) => l.exercises)),
   ]);
   const today = todayISO();
   const startDate = settings.startDate;
@@ -111,11 +114,12 @@ export async function buildProgression(def: ProgramDefinition): Promise<Progress
   const sessionById = new Map(sessions.map((s) => [s.id, s]));
 
   // ── 1RMs and their weekly best estimate
-  const scoped = scopeSets(oneRmSets, {});
+  // This program's sets only: the weekly columns are its weeks.
+  const scoped = scopeSets(oneRmSets, {}).filter((s) => s.programId === program.id);
   const lifts: LiftProgress[] = def.lifts.map((l) => {
     const weekly: (number | null)[] = Array.from({ length: def.weeks }, () => null);
     for (const s of scoped) {
-      if (oneRmKeyFor(s.exerciseName) !== l.key || s.week < 1 || s.week > def.weeks) continue;
+      if (program.liftFor(s.exerciseName)?.key !== l.key || s.week < 1 || s.week > def.weeks) continue;
       const est = estimateE1rm(l.kind, s, s.bodyweight ?? bwFallback);
       if (est == null) continue;
       const v = floorHalf(est);
@@ -192,7 +196,7 @@ export async function buildProgression(def: ProgramDefinition): Promise<Progress
       setsDone: sets.filter((s) => s.done && work(s)).length,
       setsPlanned: def.exercises.filter((e) => e.week === w && e.type !== "Warm-up").reduce((sum, e) => sum + e.sets, 0),
       tonnage: Math.round(tonnage(sets)),
-      contactsDone: contactsDone(sets),
+      contactsDone: contactsDone(sets, program),
       contactsPlanned: def.exercises.filter((e) => e.week === w).reduce((sum, e) => sum + e.sets * e.contactsPerSet, 0),
       avgRpe: r1(mean(rpes)),
       strengthLoad: load("strength"),
@@ -224,8 +228,8 @@ export async function buildProgression(def: ProgramDefinition): Promise<Progress
     byName.set(s.exerciseName, entry);
   }
   const kindOf = (name: string): LiftKind => {
-    const k = oneRmKeyFor(name);
-    if (k) return ONE_RM_LIFTS[k].kind;
+    const l = program.liftFor(name);
+    if (l) return l.kind;
     return /pull.?ups?|chin.?ups?|\bdips?\b/i.test(name) ? "bodyweight" : "strength";
   };
   const best = (name: string, sets: LoggedSet[]) => {

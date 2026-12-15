@@ -25,16 +25,14 @@ import type { LastPerformance } from "@/lib/data";
 import {
   adjustForReadiness,
   groupBySuperset,
+  isWarmup as isWarmupEx,
   READINESS_INFO,
   restSeconds,
   tracksLoad,
-  WARMUP_BLOCK,
   type Exercise,
   type Readiness,
-  type OneRmKey,
-  type StrengthDay,
-} from "@/lib/program";
-import { fmtOneRm, ONE_RM_LIFTS, oneRmKeyFor, setE1rm } from "@/lib/one-rm";
+} from "@/lib/program-model";
+import { fmtOneRm, liftForName, setE1rm, type LiftConfig } from "@/lib/one-rm";
 
 export type SetState = { weightKg: string; reps: string; rpe: string; done: boolean };
 
@@ -52,7 +50,7 @@ type SessionInfo = {
 
 type Props = {
   week: number;
-  day: StrengthDay;
+  day: string;
   exercises: Exercise[];
   targets: Record<string, number | null>;
   plannedContacts: number;
@@ -62,7 +60,9 @@ type Props = {
   initialNotes: Record<string, string>;
   lastPerf: Record<string, LastPerformance>;
   /** 1RMs in force before this session (so its own sets don't move today's targets). */
-  oneRms: Partial<Record<OneRmKey, number | null>>;
+  oneRms: Partial<Record<string, number | null>>;
+  /** The program's 1RM lifts: which exercises raise which 1RM, and their units. */
+  lifts: LiftConfig[];
   /** ⇄ Swap: exercise really done per planned slot key in this session. */
   initialSwaps: Record<string, string>;
   /** Program exercises to swap to (name, block, video). */
@@ -82,10 +82,7 @@ const newId = (): string => {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 };
 /** Column label for the load: "+kg" on weighted pull-ups, "kg/hand" on Bulgarians, else "kg". */
-const loadUnit = (name: string) => {
-  const key = oneRmKeyFor(name);
-  return key ? ONE_RM_LIFTS[key].unit : "kg";
-};
+const loadUnit = (lifts: LiftConfig[], name: string) => liftForName(lifts, name)?.unit ?? "kg";
 
 const toNum = (v: string) => {
   if (v.trim() === "") return null;
@@ -207,7 +204,7 @@ export default function SessionLogger(props: Props) {
     const t = props.targets[ex.key];
     const real = swaps[ex.key];
     if (t == null || !real) return t ?? null;
-    return ex.ref && oneRmKeyFor(real) === ex.ref ? t : null;
+    return ex.ref && liftForName(props.lifts, real)?.key === ex.ref ? t : null;
   };
   const loadsFor = (ex: Exercise) => (swaps[ex.key] ? true : tracksLoad(ex));
   const videoFor = (ex: Exercise) => (swaps[ex.key] ? catalogByName.get(swaps[ex.key])?.video ?? null : ex.video);
@@ -275,20 +272,21 @@ export default function SessionLogger(props: Props) {
 
   /** Best 1RM estimate from this exercise's done sets, when it beats the 1RM in force. */
   const newOneRm = (ex: Exercise) => {
-    const key = oneRmKeyFor(realName(ex));
-    if (!key) return null;
+    const lift = liftForName(props.lifts, realName(ex));
+    if (!lift) return null;
+    const key = lift.key;
     const bodyweight = toNum(session?.bodyweight ?? "") ?? props.defaultBodyweight;
     let best: number | null = null;
     for (let n = 1; n <= setCount(ex); n++) {
       const st = sets[`${ex.key}#${n}`];
       if (!st?.done) continue;
-      const est = setE1rm(key, { weightKg: toNum(st.weightKg), reps: st.reps, rpe: toNum(st.rpe) }, bodyweight);
+      const est = setE1rm(lift, { weightKg: toNum(st.weightKg), reps: st.reps, rpe: toNum(st.rpe) }, bodyweight);
       if (est != null && (best == null || est > best)) best = est;
     }
     if (best == null) return null;
     const value = Math.floor(best * 2) / 2;
     const was = props.oneRms[key] ?? null;
-    return was == null || value > was ? { key, value, was } : null;
+    return was == null || value > was ? { lift, value, was } : null;
   };
 
   const toggleDone = (ex: Exercise, n: number) => {
@@ -296,10 +294,10 @@ export default function SessionLogger(props: Props) {
     if (cur.done) return update(ex, n, { done: false }, true);
     const patch: Partial<SetState> = { done: true };
     if (loadsFor(ex) && !cur.weightKg) patch.weightKg = placeholderWeight(ex, n);
-    if (ex.block !== WARMUP_BLOCK && !cur.reps) patch.reps = defaultReps(ex.reps);
+    if (!isWarmupEx(ex) && !cur.reps) patch.reps = defaultReps(ex.reps);
     update(ex, n, patch, true);
     const secs = restSeconds(ex.rest);
-    if (secs && ex.block !== WARMUP_BLOCK) setTimer({ endsAt: Date.now() + secs * 1000, total: secs });
+    if (secs && !isWarmupEx(ex)) setTimer({ endsAt: Date.now() + secs * 1000, total: secs });
   };
 
   const start = (r: Readiness, cmj: string, bw: string) => {
@@ -366,7 +364,7 @@ export default function SessionLogger(props: Props) {
                   const swapped = swaps[ex.key] ?? null;
                   const last = props.lastPerf[realName(ex)];
                   const again = !swapped && session ? lastSwapOf(ex) : null;
-                  const isWarmup = ex.block === WARMUP_BLOCK;
+                  const isWarmup = isWarmupEx(ex);
                   const n = setCount(ex);
                   return (
                     <div key={ex.key} className={`px-5 py-4 space-y-2.5 ${idx > 0 ? "border-t" : ""}`} style={{ opacity: adj.skipped ? 0.4 : 1, borderColor: "var(--border)" }}>
@@ -415,7 +413,7 @@ export default function SessionLogger(props: Props) {
                         <div className="space-y-1.5 pt-1">
                           <div className="grid grid-cols-[1.75rem_1fr_1fr_4rem_2.75rem] gap-2 text-[11px] font-bold" style={{ color: "var(--muted)" }}>
                             <span>Set</span>
-                            <span className="text-center">{loadsFor(ex) ? loadUnit(realName(ex)) : ""}</span>
+                            <span className="text-center">{loadsFor(ex) ? loadUnit(props.lifts, realName(ex)) : ""}</span>
                             <span className="text-center">Reps</span>
                             <span className="text-center">RPE</span>
                             <span />
@@ -470,8 +468,8 @@ export default function SessionLogger(props: Props) {
                             const up = newOneRm(ex);
                             return up ? (
                               <p className="text-xs font-bold rounded-xl px-3 py-2 mt-1" style={{ background: "#e3f5ec", color: "#0b7a4f" }}>
-                                ↑ New {ONE_RM_LIFTS[up.key].short} 1RM: {fmtOneRm(up.key, up.value)}
-                                {up.was != null ? ` (was ${fmtOneRm(up.key, up.was)})` : ""} · next sessions&apos; loads use it
+                                ↑ New {up.lift.short} 1RM: {fmtOneRm(up.lift.unit, up.value)}
+                                {up.was != null ? ` (was ${fmtOneRm(up.lift.unit, up.was)})` : ""} · next sessions&apos; loads use it
                               </p>
                             ) : null;
                           })()}

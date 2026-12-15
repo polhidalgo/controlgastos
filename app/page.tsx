@@ -2,30 +2,23 @@ import Link from "next/link";
 import { differenceInCalendarDays, parseISO } from "date-fns";
 import { getReviews, getSettings, getWeekSessions } from "@/lib/data";
 import { rateSession } from "@/lib/actions";
-import { dayOffset, planForOffset, prettyDate, programWeek, todayISO, weekDayDate, WEEKDAYS, DAY_OFFSET } from "@/lib/dates";
-import {
-  DAY_INFO,
-  getConditioningWeek,
-  getDayExercises,
-  getWeekMeta,
-  isMainLift,
-  plannedContacts,
-  targetLoad,
-  TOTAL_WEEKS,
-  type StrengthDay,
-} from "@/lib/program";
+import { dayOffset, prettyDate, programWeek, todayISO, weekDayDate } from "@/lib/dates";
+import { getActiveProgram } from "@/lib/active-program";
+import { isMainLift, targetLoad, WEEKDAY_NAMES, WEEKDAYS, type ProgramModel } from "@/lib/program-model";
 import type { Session } from "@/db/schema";
 import VideoLink from "./components/VideoLink";
-import { Arrow, CheckIcon, DAY_STYLE, Floater, PageHeader, Poster, Toast } from "./components/ui";
+import { Arrow, CheckIcon, DAY_STYLE, Floater, PageHeader, Poster, sessionStyle, Toast } from "./components/ui";
 import StripScroller from "./components/StripScroller";
 import OfflineSetup from "./components/OfflineSetup";
 
 export const dynamic = "force-dynamic";
 
 export default async function TodayPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
-  const [{ saved }, settings, reviews] = await Promise.all([searchParams, getSettings(), getReviews()]);
+  const [{ saved }, settings, reviews, program] = await Promise.all([searchParams, getSettings(), getReviews(), getActiveProgram()]);
   const today = todayISO();
   const week = programWeek(settings.startDate, today);
+  const W = program.weeks;
+  const first = program.codes[0] ?? "A";
 
   if (week < 1) {
     const days = differenceInCalendarDays(parseISO(settings.startDate), parseISO(today));
@@ -35,47 +28,51 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         text={`Week 1 starts ${prettyDate(settings.startDate)} — in ${days} day${days === 1 ? "" : "s"}.`}
         actions={
           <>
-            <Link href="/session/1/A" className="btn btn-primary">Preview Week 1 · Day A</Link>
-            <Link href="/program" className="btn btn-outline">See the 8 weeks</Link>
+            <Link href={`/session/1/${first}`} className="btn btn-primary">Preview Week 1 · {program.session(first)?.name ?? `Day ${first}`}</Link>
+            <Link href="/program" className="btn btn-outline">See the {W} weeks</Link>
           </>
         }
       />
     );
   }
 
-  if (week > TOTAL_WEEKS) {
+  if (week > W) {
     return (
       <Hero
         title="Program complete."
-        text="8 weeks done. Check your progress and the weekly reviews. Starting a new block? Update the start date and your new 1RMs in Settings."
+        text={`${W} weeks done. Export it with its Progression sheet to see what worked, write the next block in the template and import it — your 1RMs carry over.`}
         actions={
           <>
-            <Link href="/review" className="btn btn-primary">Reviews</Link>
-            <Link href="/progress" className="btn btn-outline">Progress</Link>
+            <a href="/api/program/export" download className="btn btn-primary">⬇ Export results</a>
+            <Link href="/programs" className="btn btn-yellow">Import next program</Link>
+            <Link href="/review" className="btn btn-outline">Reviews</Link>
           </>
         }
       />
     );
   }
 
-  const meta = getWeekMeta(week)!;
-  const sessions = await getWeekSessions(week);
+  const meta = program.weekMeta(week)!;
+  const sessions = await getWeekSessions(week, program.id);
   const offset = dayOffset(settings.startDate, today);
-  const plan = planForOffset(offset);
-  const strength = (d: StrengthDay) => sessions.find((s) => s.kind === "strength" && s.day === d);
+  const plan = program.planForOffset(offset);
+  const strength = (d: string) => sessions.find((s) => s.kind === "strength" && s.day === d);
   const mats = sessions.filter((s) => s.kind === "mat");
   const condMain = sessions.find((s) => s.kind === "conditioning" && s.day === "main");
-  const pending = (["A", "B", "C"] as StrengthDay[]).filter(
-    (d) => DAY_OFFSET[d] < offset && strength(d)?.status !== "completed" && !(plan.type === "strength" && plan.day === d),
-  );
+  const weekCodes = program.codes.filter((d) => program.dayExercises(week, d).length);
+  const pending = weekCodes.filter((d) => {
+    const at = program.offsetOf(d);
+    return at >= 0 && at < offset && strength(d)?.status !== "completed" && !(plan.type === "strength" && plan.day === d);
+  });
+  const condDay = program.conditioningOffset >= 0 ? WEEKDAY_NAMES[program.conditioningOffset] : null;
   const toRate = sessions.filter((s) => s.source && s.sessionRpe == null);
   const lastReview = reviews[0];
   const daysElapsed = differenceInCalendarDays(parseISO(today), parseISO(settings.startDate)) + 1;
-  const pct = Math.min(100, (daysElapsed / (TOTAL_WEEKS * 7)) * 100);
+  const pct = Math.min(100, (daysElapsed / (W * 7)) * 100);
   const matsToday = mats.filter((s) => s.date === today);
   const todayLine =
     plan.type === "strength"
-      ? `Day ${plan.day} today.`
+      ? `${program.session(plan.day)?.name ?? `Day ${plan.day}`} today.`
       : plan.type === "mat"
         ? "Mat day."
         : plan.type === "conditioning"
@@ -84,9 +81,9 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
   return (
     <div className="space-y-7">
-      <PageHeader title="Today" badge={<>🔥 Week {week} of {TOTAL_WEEKS}</>} lead={`${meta.meso} · ${prettyDate(today)}. ${todayLine}`} />
-      {/* Keep this week's three sessions on the phone so they open in the gym without signal. */}
-      <OfflineSetup precache={["/", ...(["A", "B", "C"] as const).map((d) => `/session/${week}/${d}`)]} />
+      <PageHeader title="Today" badge={<>🔥 Week {week} of {W}</>} lead={`${meta.meso} · ${prettyDate(today)}. ${todayLine}`} />
+      {/* Keep this week's sessions on the phone so they open in the gym without signal. */}
+      <OfflineSetup precache={["/", ...weekCodes.map((d) => `/session/${week}/${d}`)]} />
 
       {saved === "mat" && <Toast text="Mat session saved" />}
 
@@ -94,14 +91,14 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
       <div className="flex flex-col lg:flex-row lg:items-center gap-3 animate-slide-up min-w-0" style={{ animationDelay: "80ms" }}>
         <div className="shrink-0 rounded-full p-1 pr-4 inline-flex items-center gap-3 border-2 self-start" style={{ borderColor: "var(--ink)" }}>
           <span className="rounded-full px-3.5 py-1.5 text-sm font-bold text-white" style={{ background: "var(--ink)" }}>
-            Day {Math.min(daysElapsed, TOTAL_WEEKS * 7)}/{TOTAL_WEEKS * 7}
+            Day {Math.min(daysElapsed, W * 7)}/{W * 7}
           </span>
           <span className="relative w-24 md:w-32 h-2.5 rounded-full overflow-hidden" style={{ background: "var(--surface-2)" }}>
             <span className="absolute inset-y-0 left-0 rounded-full bar-stripes" style={{ width: `${pct}%`, backgroundColor: "var(--yellow)" }} />
           </span>
         </div>
         <span className="hidden lg:block w-px h-9 shrink-0" style={{ background: "var(--ink)", opacity: 0.6 }} />
-        <WeekStrip week={week} offset={offset} startDate={settings.startDate} sessions={sessions} />
+        <WeekStrip program={program} week={week} offset={offset} startDate={settings.startDate} sessions={sessions} />
       </div>
 
       {toRate.map((s) => (
@@ -110,10 +107,12 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3 stagger [&>*]:min-w-0">
         {plan.type === "strength" && (
-          <StrengthCard week={week} day={plan.day} session={strength(plan.day)} oneRms={settings.oneRms} today />
+          <StrengthCard program={program} week={week} day={plan.day} session={strength(plan.day)} oneRms={settings.oneRms} today />
         )}
 
-        {plan.type === "conditioning" && <ConditioningCard week={week} done={condMain} />}
+        {plan.type === "conditioning" && program.conditioningWeek(week) && (
+          <ConditioningCard program={program} week={week} weekday={WEEKDAY_NAMES[offset]} done={condMain} />
+        )}
 
         {plan.type === "mat" && (
           <article className={`card p-2.5 flex flex-col ${matsToday.length ? "" : "card-featured"}`}>
@@ -124,7 +123,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
               tagTone={matsToday.length ? "yellow" : "red"}
               eyebrow={`Mat day · ${mats.length} logged this week`}
               title="On the mat"
-              sub={plan.optionalConditioning ? "Your own mat plan. Optional conditioning fits today or Saturday." : "Your own mat plan."}
+              sub={plan.optionalConditioning ? `Your own mat plan. Optional conditioning fits today${condDay ? ` or ${condDay}` : ""}.` : "Your own mat plan."}
             />
             <div className="p-2.5 pt-4 mt-auto space-y-2">
               {matsToday.map((m) => (
@@ -145,12 +144,20 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
         {plan.type === "rest" && (
           <article className="card p-2.5">
-            <Poster tone={DAY_STYLE.REST.tone} art={DAY_STYLE.REST.art} tag="Today" tagTone="ink" eyebrow="Sunday" title="Rest day" sub="Recover. The weekly review runs tonight at 8 pm." />
+            <Poster
+              tone={DAY_STYLE.REST.tone}
+              art={DAY_STYLE.REST.art}
+              tag="Today"
+              tagTone="ink"
+              eyebrow={WEEKDAY_NAMES[offset]}
+              title="Rest day"
+              sub={offset === 6 ? "Recover. The weekly review runs tonight at 8 pm." : "Recover."}
+            />
           </article>
         )}
 
         {pending.map((d) => (
-          <StrengthCard key={d} week={week} day={d} session={strength(d)} oneRms={settings.oneRms} />
+          <StrengthCard key={d} program={program} week={week} day={d} session={strength(d)} oneRms={settings.oneRms} />
         ))}
 
         {plan.type !== "mat" && (
@@ -160,6 +167,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           </Link>
         )}
 
+        {program.hasConditioning && (
         <Link href={`/conditioning/${week}`} className="card card-hover p-2.5 block">
           <Poster
             tone={DAY_STYLE.COND.tone}
@@ -168,12 +176,13 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
             eyebrow={condMain ? "Done this week" : "This week"}
             tag={condMain ? "Done" : undefined}
             tagTone="ink"
-            sub={getConditioningWeek(week)?.system}
+            sub={program.conditioningWeek(week)?.system}
             height={170}
             artSize={120}
           />
           <p className="px-2.5 py-3 font-bold flex items-center justify-between">{condMain ? "View session" : "Log conditioning"} <Arrow /></p>
         </Link>
+        )}
 
         {lastReview && (
           <Link href="/review" className="card card-hover p-2.5 block">
@@ -233,9 +242,9 @@ function Hero({ title, text, actions }: { title: string; text: string; actions: 
   );
 }
 
-function WeekStrip({ week, offset, startDate, sessions }: { week: number; offset: number; startDate: string; sessions: Session[] }) {
+function WeekStrip({ program, week, offset, startDate, sessions }: { program: ProgramModel; week: number; offset: number; startDate: string; sessions: Session[] }) {
   const items = WEEKDAYS.map((label, i) => {
-    const p = planForOffset(i);
+    const p = program.planForOffset(i);
     const date = weekDayDate(startDate, week, i);
     let tag = "Rest";
     let href: string | null = null;
@@ -287,22 +296,25 @@ function WeekStrip({ week, offset, startDate, sessions }: { week: number; offset
 }
 
 function StrengthCard({
+  program,
   week,
   day,
   session,
   oneRms,
   today,
 }: {
+  program: ProgramModel;
   week: number;
-  day: StrengthDay;
+  day: string;
   session?: Session;
   oneRms: Parameters<typeof targetLoad>[1];
   today?: boolean;
 }) {
-  const list = getDayExercises(week, day);
+  const list = program.dayExercises(week, day);
   const main = list.filter(isMainLift);
   const done = session?.status === "completed";
-  const style = DAY_STYLE[day];
+  const style = sessionStyle(day, program.codes.indexOf(day));
+  const info = program.session(day);
   return (
     <article className={`card card-hover p-2.5 flex flex-col ${today && !done ? "md:row-span-2 card-featured" : ""}`}>
       <Link href={`/session/${week}/${day}`} className="block">
@@ -311,9 +323,9 @@ function StrengthCard({
           art={style.art}
           tag={done ? "Done" : today ? "Today" : "Catch up"}
           tagTone={done ? "ink" : "red"}
-          eyebrow={today ? `${DAY_INFO[day].weekday} · strength` : `Planned ${DAY_INFO[day].weekday}`}
-          title={`Day ${day}`}
-          sub={DAY_INFO[day].focus}
+          eyebrow={today ? `${info?.weekday || "Today"} · strength` : info?.weekday ? `Planned ${info.weekday}` : "Catch up"}
+          title={info?.name ?? `Day ${day}`}
+          sub={info?.focus}
           height={today && !done ? 250 : 210}
           artSize={today && !done ? 175 : 150}
         />
@@ -338,8 +350,8 @@ function StrengthCard({
         </ul>
         <div className="flex flex-wrap gap-1.5 mt-4">
           <span className="chip">{list.length} exercises</span>
-          <span className="chip">{plannedContacts(week, day)} jump contacts</span>
-          <span className="chip">60–70 min</span>
+          {program.hasContacts && <span className="chip">{program.plannedContacts(week, day)} jump contacts</span>}
+          {info?.duration && <span className="chip">{info.duration}</span>}
         </div>
         <Link
           href={`/session/${week}/${day}`}
@@ -353,11 +365,11 @@ function StrengthCard({
   );
 }
 
-function ConditioningCard({ week, done }: { week: number; done?: Session }) {
-  const c = getConditioningWeek(week)!;
+function ConditioningCard({ program, week, weekday, done }: { program: ProgramModel; week: number; weekday: string; done?: Session }) {
+  const c = program.conditioningWeek(week)!;
   return (
     <article className={`card card-hover p-2.5 flex flex-col ${done ? "" : "md:row-span-2 card-featured"}`}>
-      <Poster tone={DAY_STYLE.COND.tone} art={DAY_STYLE.COND.art} tag={done ? "Done" : "Today"} tagTone={done ? "ink" : "red"} eyebrow="Saturday · conditioning" title={c.system} height={250} artSize={170} />
+      <Poster tone={DAY_STYLE.COND.tone} art={DAY_STYLE.COND.art} tag={done ? "Done" : "Today"} tagTone={done ? "ink" : "red"} eyebrow={`${weekday} · conditioning`} title={c.system} height={250} artSize={170} />
       <div className="p-2.5 pt-4 flex-1 flex flex-col">
         <p className="font-semibold">{c.main}</p>
         <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>Alternative: {c.alternative}</p>

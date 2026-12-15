@@ -3,7 +3,9 @@
 // change (one per set, note, meta…), so only the latest value of each is kept and re-sending is harmless.
 // Synced records stay ~1.5 days as a journal, re-applied when the page loads from a stale offline copy.
 
-import type { Readiness, StrengthDay } from "./program";
+import type { Readiness } from "./program-model";
+
+type StrengthDay = string;
 
 export type SetPayload = {
   exerciseKey: string;

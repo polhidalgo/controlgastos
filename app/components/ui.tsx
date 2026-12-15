@@ -203,6 +203,14 @@ export const DAY_STYLE: Record<"A" | "B" | "C" | "COND" | "MAT" | "REST" | "REVI
   REVIEW: { tone: "yellow", art: "ring" },
 };
 
+const SESSION_STYLES: { tone: PosterTone; art: ArtName }[] = [DAY_STYLE.A, DAY_STYLE.B, DAY_STYLE.C, { tone: "yellow", art: "ring" }, { tone: "pink", art: "sphere" }, { tone: "grey", art: "box" }];
+
+/** Look of a strength session: A, B and C keep theirs; other codes take one by their position in the week. */
+export function sessionStyle(code: string, index: number): { tone: PosterTone; art: ArtName } {
+  if (code === "A" || code === "B" || code === "C") return DAY_STYLE[code];
+  return SESSION_STYLES[((index % SESSION_STYLES.length) + SESSION_STYLES.length) % SESSION_STYLES.length];
+}
+
 /** Coloured poster block with a big title, a tag and a 3D object. */
 export function Poster({
   tone,

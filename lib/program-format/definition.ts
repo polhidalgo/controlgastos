@@ -91,6 +91,10 @@ export type ProgramDefinition = {
   description: string;
   /** What the weekly-review agent needs to know about this program (sport, method, rules). */
   coachContext: string;
+  /** Optional credit shown on the login screen, e.g. "Charles Allan Price's method". */
+  method: string;
+  /** Optional: whose strength standards ("Charles" → "Charles' standards"). */
+  standardsBy: string;
   weeks: number;
   sessions: SessionDef[];
   schedule: ScheduleDay[];
@@ -103,6 +107,9 @@ export type ProgramDefinition = {
   protocols: ProtocolDef[];
   guide: GuideItem[];
 };
+
+/** A problem found reading a program file, with where to fix it. */
+export type Issue = { level: "error" | "warning"; sheet: string; row?: number; column?: string; message: string };
 
 /** "4" → 4, "1+3" → 4. */
 export const setsFromLabel = (label: string): number =>

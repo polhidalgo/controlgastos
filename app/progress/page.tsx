@@ -1,17 +1,20 @@
 import Link from "next/link";
 import { getAllSessions, getAllSetLogs, getSettings } from "@/lib/data";
-import { fmtOneRm, ONE_RM_KEYS, ONE_RM_LIFTS, sourceText, standardsProgress } from "@/lib/one-rm";
+import { fmtOneRm, sourceText } from "@/lib/one-rm";
+import { standardResults } from "@/lib/program-format/standards";
+import { getActiveProgram } from "@/lib/active-program";
 import StandardsList from "../components/StandardsList";
 import { prettyDate } from "@/lib/dates";
-import { cleanNum, contactsDone, e1rm, exerciseByKey, repCount, tonnage, type LoggedSet } from "@/lib/metrics";
-import { isMainLift, TOTAL_WEEKS, WEEKS } from "@/lib/program";
-import { Art, DAY_STYLE, PageHeader, type ArtName } from "../components/ui";
+import { cleanNum, contactsDone, e1rm, repCount, tonnage, type LoggedSet } from "@/lib/metrics";
+import { isMainLift, possessive } from "@/lib/program-model";
+import { Art, PageHeader, sessionStyle, type ArtName } from "../components/ui";
 import ProgressCharts, { type LiftSeries, type WeekPoint, type SessionPoint } from "./ProgressCharts";
 
 export const dynamic = "force-dynamic";
 
 export default async function ProgressPage() {
-  const [sessions, setRows, settings] = await Promise.all([getAllSessions(), getAllSetLogs(), getSettings()]);
+  const [sessions, setRows, settings, program] = await Promise.all([getAllSessions(), getAllSetLogs(), getSettings(), getActiveProgram()]);
+  const W = program.weeks;
   const strength = sessions.filter((s) => s.kind === "strength");
   const logged: (LoggedSet & { sessionId: string })[] = setRows.map((s) => ({
     sessionId: s.sessionId,
@@ -28,7 +31,7 @@ export default async function ProgressPage() {
   for (const s of [...strength].reverse()) {
     const best = new Map<string, { e: number; top: string }>();
     for (const l of logged.filter((x) => x.sessionId === s.id && x.done)) {
-      const ex = exerciseByKey(l.exerciseKey);
+      const ex = program.exerciseByKey(l.exerciseKey);
       if (!ex || !isMainLift(ex)) continue;
       const est = e1rm(l.weightKg, repCount(l.reps), l.rpe);
       if (est && est > (best.get(l.exerciseName)?.e ?? 0)) {
@@ -43,7 +46,7 @@ export default async function ProgressPage() {
   }
 
   // Weekly load and contacts
-  const weeks: WeekPoint[] = WEEKS.map((w) => {
+  const weeks: WeekPoint[] = Array.from({ length: W }, (_, i) => program.weekMeta(i + 1)!).map((w) => {
     const ws = sessions.filter((s) => s.week === w.week);
     const load = (kind: string) =>
       ws.filter((s) => s.kind === kind).reduce((sum, s) => sum + (Number(s.sessionRpe) || 0) * (s.durationMin ?? 0), 0);
@@ -54,7 +57,7 @@ export default async function ProgressPage() {
       strength: load("strength"),
       mat: load("mat"),
       conditioning: load("conditioning"),
-      contactsDone: contactsDone(weekSets),
+      contactsDone: contactsDone(weekSets, program),
       contactsPlanned: w.contacts.total,
       tonnage: Math.round(tonnage(weekSets)),
     };
@@ -74,15 +77,26 @@ export default async function ProgressPage() {
   const rpes = strength.map((s) => Number(s.sessionRpe)).filter((n) => n > 0);
   const avgRpe = rpes.length ? (rpes.reduce((a, b) => a + b, 0) / rpes.length).toFixed(1) : "–";
   const totalContacts = weeks.reduce((s, w) => s + w.contactsDone, 0);
+  const totalTonnes = Math.round(weeks.reduce((s, w) => s + w.tonnage, 0) / 100) / 10;
+  const plannedStrength = Array.from({ length: W }, (_, i) => program.codes.filter((d) => program.dayExercises(i + 1, d).length).length).reduce((a, b) => a + b, 0);
+  const by = program.def.standardsBy.trim();
 
   return (
     <div className="space-y-7">
-      <PageHeader title="Progress" badge="📈 8 weeks" lead="Everything logged across the block — strength, load, jumps and readiness." />
+      <PageHeader
+        title="Progress"
+        badge={`📈 ${W} weeks`}
+        lead={`Everything logged across the block — strength, load, ${program.hasContacts ? "jumps " : ""}and readiness.`}
+      />
 
       <div className="grid grid-cols-3 gap-2.5 md:gap-5 stagger">
-        <Stat label="Strength sessions" value={String(completed)} unit={`/${TOTAL_WEEKS * 3}`} art="kettlebell" />
+        <Stat label="Strength sessions" value={String(completed)} unit={`/${plannedStrength}`} art="kettlebell" />
         <Stat label="Avg session RPE" value={avgRpe} unit="/10" art="sphere" featured />
-        <Stat label="Jump contacts" value={String(totalContacts)} unit="total" art="box" />
+        {program.hasContacts ? (
+          <Stat label="Jump contacts" value={String(totalContacts)} unit="total" art="box" />
+        ) : (
+          <Stat label="Tonnage" value={String(totalTonnes)} unit="t" art="box" />
+        )}
       </div>
 
       <section className="card p-5 md:p-6">
@@ -92,13 +106,13 @@ export default async function ProgressPage() {
         </div>
         <p className="text-sm mb-3" style={{ color: "var(--muted)" }}>Raised by your sets, never lowered on their own.</p>
         <ul className="grid md:grid-cols-2 md:gap-x-8 divide-y md:divide-y-0" style={{ borderColor: "var(--border)" }}>
-          {ONE_RM_KEYS.map((k) => {
-            const info = settings.oneRmInfo[k];
+          {program.lifts.map((l) => {
+            const info = settings.oneRmInfo[l.key];
             return (
-              <li key={k} className="py-2.5 text-sm" style={{ borderColor: "var(--border)" }}>
+              <li key={l.key} className="py-2.5 text-sm" style={{ borderColor: "var(--border)" }}>
                 <div className="flex justify-between gap-3">
-                  <span className="font-semibold">{ONE_RM_LIFTS[k].label}</span>
-                  <span className="font-extrabold tabular-nums shrink-0">{fmtOneRm(k, info.value)}</span>
+                  <span className="font-semibold">{l.name}</span>
+                  <span className="font-extrabold tabular-nums shrink-0">{fmtOneRm(l.unit, info.value)}</span>
                 </div>
                 {info.source === "auto" && info.auto && (
                   <p className="text-xs mt-0.5 font-semibold" style={{ color: "#0b7a4f" }}>↑ {sourceText(info.auto)}</p>
@@ -107,11 +121,15 @@ export default async function ProgressPage() {
             );
           })}
         </ul>
-        <h3 className="font-extrabold mt-5 mb-3">Charles&apos; standards</h3>
-        <StandardsList rows={standardsProgress(settings.oneRms, settings.bodyweight)} />
+        {program.def.standards.length > 0 && (
+          <>
+            <h3 className="font-extrabold mt-5 mb-3">{by ? `${possessive(by)} standards` : "Strength standards"}</h3>
+            <StandardsList rows={standardResults(program.def.standards, program.def.lifts, settings.oneRms, settings.bodyweight)} />
+          </>
+        )}
       </section>
 
-      <ProgressCharts lifts={[...lifts.values()]} weeks={weeks} sessions={perSession} />
+      <ProgressCharts lifts={[...lifts.values()]} weeks={weeks} sessions={perSession} showContacts={program.hasContacts} />
 
       <section className="card p-5 md:p-6">
         <h2 className="text-xl font-extrabold tracking-tight mb-2">Session log</h2>
@@ -121,13 +139,13 @@ export default async function ProgressPage() {
             const href =
               s.kind === "strength" ? `/session/${s.week}/${s.day}` : s.kind === "conditioning" ? `/conditioning/${s.week}` : `/mat?id=${s.id}`;
             const title =
-              (s.kind === "strength" ? `Day ${s.day}` : s.kind === "conditioning" ? `Conditioning (${s.day})` : s.protocol ?? "Mat") +
+              (s.kind === "strength" ? (program.session(s.day ?? "")?.name ?? `Day ${s.day}`) : s.kind === "conditioning" ? `Conditioning (${s.day})` : s.protocol ?? "Mat") +
               (s.source ? " ⌚" : "");
             return (
               <li key={s.id} style={{ borderColor: "var(--border)" }}>
                 <Link href={href} className="group flex items-center justify-between gap-3 py-3 text-sm">
                   <span className="flex items-center gap-3 min-w-0">
-                    <Art name={s.kind === "strength" ? DAY_STYLE[(s.day ?? "A") as "A"].art : s.kind === "conditioning" ? "coil" : "medball"} className="w-9 h-9 object-contain shrink-0 transition-transform group-hover:-rotate-12 group-hover:scale-110" />
+                    <Art name={s.kind === "strength" ? sessionStyle(s.day ?? "A", program.codes.indexOf(s.day ?? "A")).art : s.kind === "conditioning" ? "coil" : "medball"} className="w-9 h-9 object-contain shrink-0 transition-transform group-hover:-rotate-12 group-hover:scale-110" />
                     <span className="min-w-0">
                       <b className="block truncate">{title}</b>
                       <span className="block text-xs truncate" style={{ color: "var(--muted)" }}>W{s.week} · {prettyDate(s.date)}</span>

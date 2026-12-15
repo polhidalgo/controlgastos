@@ -5,16 +5,16 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { db } from "@/db";
-import { exerciseNotes, exerciseSwaps, sessions, setLogs, settings } from "@/db/schema";
-import { exerciseByKey } from "./metrics";
+import { exerciseNotes, exerciseSwaps, oneRms, programs, sessions, setLogs, settings } from "@/db/schema";
+import { getActiveProgram, getProgram } from "./active-program";
 import { programWeek, todayISO } from "./dates";
 import { AUTH_COOKIE, authToken, safeNext } from "./auth";
 import { generateWeeklyReview } from "./review";
 import { importWorkout, resolveTarget } from "./workout-import";
 import { FitImportError } from "./fit-import";
-import type { OneRmKey, Readiness, StrengthDay } from "./program";
+import type { Readiness } from "./program-model";
 import { getSettings } from "./data";
-import { ONE_RM_KEYS } from "./one-rm";
+import { activateProgram, deleteDraft, isMonday } from "./program-admin";
 
 const numOrNull = (v: FormDataEntryValue | number | string | null | undefined) => {
   if (v == null || v === "") return null;
@@ -30,7 +30,7 @@ const strOrNull = (v: FormDataEntryValue | string | null | undefined) => {
 
 export async function startStrengthSession(input: {
   week: number;
-  day: StrengthDay;
+  day: string;
   readiness: Readiness;
   cmjCm?: number | null;
   bodyweight?: number | null;
@@ -39,6 +39,10 @@ export async function startStrengthSession(input: {
   date?: string;
   startedAt?: string;
 }): Promise<string> {
+  const program = await getActiveProgram();
+  if (!Number.isInteger(input.week) || input.week < 1 || input.week > program.weeks || !program.codes.includes(input.day)) {
+    throw Object.assign(new Error(`No session ${input.day} in week ${input.week} of ${program.name}`), { code: "22023" });
+  }
   const values = {
     readiness: input.readiness,
     cmjCm: input.cmjCm != null ? String(input.cmjCm) : null,
@@ -49,6 +53,7 @@ export async function startStrengthSession(input: {
     .values({
       ...(input.id ? { id: input.id } : {}),
       ...(input.startedAt ? { createdAt: new Date(input.startedAt) } : {}),
+      programId: program.id,
       kind: "strength",
       week: input.week,
       day: input.day,
@@ -56,7 +61,7 @@ export async function startStrengthSession(input: {
       ...values,
     })
     .onConflictDoUpdate({
-      target: [sessions.kind, sessions.week, sessions.day],
+      target: [sessions.programId, sessions.kind, sessions.week, sessions.day],
       targetWhere: sql`kind IN ('strength', 'conditioning')`,
       set: values,
     })
@@ -105,7 +110,9 @@ export async function saveSet(input: {
  * slot's sets, so history, 1RMs, charts and the review follow the real exercise.
  */
 export async function saveSwap(sessionId: string, exerciseKey: string, exerciseName: string | null) {
-  const planned = exerciseByKey(exerciseKey)?.name;
+  const [sess] = await db.select({ programId: sessions.programId }).from(sessions).where(eq(sessions.id, sessionId));
+  const program = sess ? await getProgram(sess.programId) : null;
+  const planned = program?.exerciseByKey(exerciseKey)?.name;
   if (!planned) return;
   const real = exerciseName?.trim().replace(/\s+/g, " ") || null;
   const slot = and(eq(setLogs.sessionId, sessionId), eq(setLogs.exerciseKey, exerciseKey));
@@ -172,11 +179,12 @@ export async function saveConditioning(formData: FormData) {
     sessionRpe: strOrNull(formData.get("sessionRpe")),
     notes: strOrNull(formData.get("notes")),
   };
+  const program = await getActiveProgram();
   await db
     .insert(sessions)
-    .values({ kind: "conditioning", week, day, ...values })
+    .values({ programId: program.id, kind: "conditioning", week, day, ...values })
     .onConflictDoUpdate({
-      target: [sessions.kind, sessions.week, sessions.day],
+      target: [sessions.programId, sessions.kind, sessions.week, sessions.day],
       targetWhere: sql`kind IN ('strength', 'conditioning')`,
       set: values,
     });
@@ -199,7 +207,7 @@ export async function saveMatSession(formData: FormData) {
     notes: strOrNull(formData.get("notes")),
   };
   if (id) await db.update(sessions).set(values).where(eq(sessions.id, id));
-  else await db.insert(sessions).values({ kind: "mat", ...values });
+  else await db.insert(sessions).values({ programId: (await getActiveProgram()).id, kind: "mat", ...values });
   revalidatePath("/", "layout");
   redirect("/?saved=mat");
 }
@@ -237,32 +245,22 @@ export async function rateSession(sessionId: string, rpe: number) {
 // ─── Settings ─────────────────────────────────────────────────────────────────
 
 export async function saveSettings(formData: FormData) {
-  const current = await getSettings();
+  const [current, program] = await Promise.all([getSettings(), getActiveProgram()]);
   // A 1RM field shows the 1RM in force. Leaving it as shown keeps it auto-raising from your sets; typing a
   // different number makes that the new base and drops older sets (a reset after a wrong entry or a swap).
-  const now = new Date().toISOString();
-  const since = { ...current.oneRmSince };
-  const manual = Object.fromEntries(ONE_RM_KEYS.map((k) => [k, current.oneRmInfo[k].manual])) as Record<OneRmKey, number | null>;
-  for (const k of ONE_RM_KEYS) {
-    const typed = numOrNull(formData.get(k));
-    const shown = current.oneRms[k];
+  const now = new Date();
+  for (const { key } of program.lifts) {
+    const typed = numOrNull(formData.get(key));
+    const shown = current.oneRms[key] ?? null;
     if (typed === shown || (typed != null && shown != null && Math.abs(typed - shown) < 0.05)) continue;
-    manual[k] = typed;
-    since[k] = now;
+    const v = { manual: typed == null ? null : String(typed), since: now };
+    await db.insert(oneRms).values({ key, ...v }).onConflictDoUpdate({ target: oneRms.key, set: v });
   }
-  const str = (n: number | null) => (n == null ? null : String(n));
+  const startDate = strOrNull(formData.get("startDate"));
+  if (startDate && /^\d{4}-\d{2}-\d{2}$/.test(startDate)) await db.update(programs).set({ startDate }).where(eq(programs.id, program.id));
   const values = {
-    startDate: strOrNull(formData.get("startDate")) ?? "2026-12-14",
+    startDate: startDate ?? program.startDate,
     bodyweight: strOrNull(formData.get("bodyweight")),
-    squat1rm: str(manual.squat),
-    deadlift1rm: str(manual.deadlift),
-    bench1rm: str(manual.bench),
-    hangSnatch1rm: str(manual.hangSnatch),
-    hangClean1rm: str(manual.hangClean),
-    powerClean1rm: str(manual.powerClean),
-    pullUp1rm: str(manual.pullUp),
-    bss1rm: str(manual.bss),
-    oneRmSince: since,
     maxHr: numOrNull(formData.get("maxHr")),
     updatedAt: new Date(),
   };
@@ -298,4 +296,27 @@ export async function login(_prev: { error?: string } | undefined, formData: For
     maxAge: 60 * 60 * 24 * 365,
   });
   redirect(safeNext(String(formData.get("next") ?? "")));
+}
+
+// ─── Programs ─────────────────────────────────────────────────────────────────
+
+/** Activate a draft from its start Monday; the program in use is archived as finished. */
+export async function activateProgramForm(formData: FormData) {
+  const id = String(formData.get("id") ?? "");
+  const startDate = String(formData.get("startDate") ?? "");
+  if (!isMonday(startDate)) redirect(`/programs/${id}?error=${encodeURIComponent("Pick a Monday as week 1.")}`);
+  try {
+    await activateProgram(id, startDate);
+  } catch (err) {
+    console.error("[programs] activate", err);
+    redirect(`/programs/${id}?error=${encodeURIComponent(err instanceof Error ? err.message : "Couldn't activate it.")}`);
+  }
+  revalidatePath("/", "layout");
+  redirect("/programs?activated=1");
+}
+
+export async function deleteDraftProgram(id: string) {
+  await deleteDraft(id);
+  revalidatePath("/programs");
+  redirect("/programs?deleted=1");
 }

@@ -6,7 +6,7 @@ import HeartRatePanel from "../components/HeartRatePanel";
 import { deleteSession, saveMatSession } from "@/lib/actions";
 import { getAllSessions, getSessionById, getSettings } from "@/lib/data";
 import { prettyDate, todayISO } from "@/lib/dates";
-import { MAT_TYPES } from "@/lib/program";
+import { MAT_TYPES } from "@/lib/program-model";
 import { cleanNum, heartRateData } from "@/lib/metrics";
 
 export const dynamic = "force-dynamic";

@@ -43,7 +43,18 @@ const TOOLTIP = {
 };
 const LEGEND = { wrapperStyle: { fontSize: 12, fontWeight: 700 }, iconType: "circle" as const, iconSize: 9, formatter: (v: string) => <span style={{ color: "#1e1e1e", marginRight: 6 }}>{v}</span> };
 
-export default function ProgressCharts({ lifts, weeks, sessions }: { lifts: LiftSeries[]; weeks: WeekPoint[]; sessions: SessionPoint[] }) {
+export default function ProgressCharts({
+  lifts,
+  weeks,
+  sessions,
+  showContacts = true,
+}: {
+  lifts: LiftSeries[];
+  weeks: WeekPoint[];
+  sessions: SessionPoint[];
+  /** Programs without jumps have no contacts to chart. */
+  showContacts?: boolean;
+}) {
   const [lift, setLift] = useState(lifts[0]?.name ?? "");
   const selected = lifts.find((l) => l.name === lift);
   const hasLoad = weeks.some((w) => w.strength + w.mat + w.conditioning > 0);
@@ -100,6 +111,7 @@ export default function ProgressCharts({ lifts, weeks, sessions }: { lifts: Lift
         )}
       </ChartCard>
 
+      {showContacts && (
       <ChartCard title="Jump contacts" note="Logged vs planned per week">
         <ResponsiveContainer width="100%" height={190}>
           <BarChart data={weeks} margin={{ top: 8, right: 8, left: -18, bottom: 0 }} barGap={2}>
@@ -113,9 +125,10 @@ export default function ProgressCharts({ lifts, weeks, sessions }: { lifts: Lift
           </BarChart>
         </ResponsiveContainer>
       </ChartCard>
+      )}
 
       <div className="grid md:grid-cols-2 gap-5 [&>*]:min-w-0">
-        <ChartCard title="CMJ (cm)" note="Falling several sessions in a row → cut contacts">
+        <ChartCard title="CMJ (cm)" note={showContacts ? "Falling several sessions in a row → cut contacts" : "Falling several sessions in a row → you're tired"}>
           {cmj.length === 0 ? <Empty text="Log CMJ when you start a session." /> : <SmallLine data={cmj} dataKey="cmj" unit=" cm" />}
         </ChartCard>
         <ChartCard title="Bodyweight (kg)">

@@ -313,7 +313,7 @@ function instructions(wb: ExcelJS.Workbook) {
     ["Phases", "Mesociclos con su semana inicial y final; deben cubrir todas las semanas."],
     ["Weeks", "Opcional: una nota por semana (altura de caída, descarga, test…)."],
     ["Exercises", "El programa. Week acepta un número, un rango (1-3) o una lista (1,2,5) para repetir la fila. Order: 1, 2, 3…; el mismo número con letra (4a, 4b) es una superserie. % 1RM (80% o 0,8) necesita 1RM lift."],
-    ["Type", "Warm-up: solo se marca. Weightlifting: lleva kg, cuenta como básico, en día rojo solo técnica. Main: kg, básico, ámbar −1 serie, rojo se salta. Jump: sin kg, suma contactos, ámbar −1 serie, rojo se salta. Power: kg, rojo se salta. Accessory: kg."],
+    ["Type", "Warm-up: solo se marca. Weightlifting: lleva kg, cuenta como básico, en día rojo solo técnica. Main: kg, básico, ámbar −1 serie, rojo se salta. Jump: sin kg, suma contactos; si tiene contactos, ámbar −1 serie; rojo se salta. Power: kg, rojo se salta. Accessory: kg."],
     ["Nombres", "Usa siempre el mismo nombre para el mismo ejercicio: el historial (Last time), el ⇄ Swap y los 1RM siguen al nombre, también entre programas."],
     ["Lifts", "Los 1RM que sigue la app (clave corta, p. ej. squat). Solo suben: con tus series de los ejercicios de Counts from o a mano en Settings. Las claves se mantienen entre programas."],
     ["Standards", "Opcional: estándares de fuerza como × peso corporal (Goal × BW), con repeticiones y los 1RM que cuentan."],

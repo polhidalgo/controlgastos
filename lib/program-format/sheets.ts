@@ -11,7 +11,12 @@ export type Col = {
 };
 export type SheetSpec = { name: string; aliases?: string[]; cols: Col[]; help: string };
 
-export const PROGRAM_FIELDS: { key: "formatVersion" | "name" | "description" | "weeks" | "coachContext"; label: string; aliases: string[]; help: string }[] = [
+export const PROGRAM_FIELDS: {
+  key: "formatVersion" | "name" | "description" | "weeks" | "coachContext" | "method" | "standardsBy";
+  label: string;
+  aliases: string[];
+  help: string;
+}[] = [
   { key: "formatVersion", label: "Format version", aliases: ["Versión del formato"], help: "Leave 1." },
   { key: "name", label: "Name", aliases: ["Nombre"], help: "Program name, shown in the app." },
   { key: "description", label: "Description", aliases: ["Descripción"], help: "One line shown at the top of the Guide." },
@@ -22,6 +27,8 @@ export const PROGRAM_FIELDS: { key: "formatVersion" | "name" | "description" | "
     aliases: ["Contexto para el agente", "Contexto"],
     help: "What the weekly-review agent must know: athlete, sport, method, schedule, phases and the program's rules.",
   },
+  { key: "method", label: "Method", aliases: ["Método"], help: "Optional credit, e.g. Charles Allan Price's method (login screen)." },
+  { key: "standardsBy", label: "Standards by", aliases: ["Estándares de"], help: "Optional: whose standards, e.g. Charles (shown as \"Charles' standards\")." },
 ];
 
 export const SHEETS: Record<

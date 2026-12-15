@@ -1,6 +1,6 @@
 // Reads a program from the standard .xlsx template and checks it. Every problem comes back with its sheet,
 // row and column so it can be fixed in Excel; the program is only returned when there are no errors.
-import ExcelJS from "exceljs";
+import { readXlsx, type CellValue, type Sheet } from "./xlsx-cells";
 import {
   DAYS,
   EXERCISE_TYPES,
@@ -19,27 +19,21 @@ import {
 } from "./definition";
 import { INFO_SHEETS, norm, PROGRAM_FIELDS, SHEETS, type SheetSpec } from "./sheets";
 
-export type Issue = { level: "error" | "warning"; sheet: string; row?: number; column?: string; message: string };
+export type { Issue } from "./definition";
+import type { Issue } from "./definition";
 export type ParseResult = { program: ProgramDefinition | null; issues: Issue[] };
 
 // ─── Cell helpers ────────────────────────────────────────────────────────────
 
-/** Plain text of a cell, whatever Excel stored (rich text, hyperlink, formula result, number, date). */
-export function cellText(v: ExcelJS.CellValue): string {
+/** Plain text of a cell (shared or inline string, formula result, number, boolean). */
+export function cellText(v: CellValue): string {
   if (v == null) return "";
   if (typeof v === "string") return v.trim();
-  if (typeof v === "number" || typeof v === "boolean") return String(v);
-  if (v instanceof Date) return v.toISOString().slice(0, 10);
-  if (typeof v === "object") {
-    if ("richText" in v) return v.richText.map((r) => r.text).join("").trim();
-    if ("hyperlink" in v) return String((v as { text?: unknown; hyperlink: string }).hyperlink ?? (v as { text?: unknown }).text ?? "").trim();
-    if ("result" in v) return cellText((v as { result: ExcelJS.CellValue }).result);
-    if ("text" in v) return String((v as { text: unknown }).text).trim();
-  }
-  return String(v).trim();
+  if (typeof v === "number") return String(Number(v.toPrecision(12)));
+  return String(v);
 }
 
-const cellNumber = (v: ExcelJS.CellValue): number | null => {
+const cellNumber = (v: CellValue): number | null => {
   if (typeof v === "number") return v;
   const t = cellText(v).replace(",", ".").replace(/\s/g, "");
   if (!t) return null;
@@ -92,21 +86,21 @@ export function parseWeeks(raw: string): number[] | null {
 
 // ─── Sheet reading ───────────────────────────────────────────────────────────
 
-type Row = { row: number; get: (key: string) => ExcelJS.CellValue; text: (key: string) => string; num: (key: string) => number | null };
+type Row = { row: number; get: (key: string) => CellValue; text: (key: string) => string; num: (key: string) => number | null };
 
-function findSheet(wb: ExcelJS.Workbook, names: string[]): ExcelJS.Worksheet | undefined {
+function findSheet(sheets: Sheet[], names: string[]): Sheet | undefined {
   const wanted = names.map(norm);
-  return wb.worksheets.find((ws) => wanted.includes(norm(ws.name)));
+  return sheets.find((ws) => wanted.includes(norm(ws.name)));
 }
 
 /** Rows of a table sheet keyed by column; the header row is the first of the top 6 rows that matches 2+ known headers. */
-function readTable(ws: ExcelJS.Worksheet, spec: SheetSpec, issues: Issue[]): Row[] {
+function readTable(ws: Sheet, spec: SheetSpec, issues: Issue[]): Row[] {
   let headerRow = 0;
   let map = new Map<string, number>();
   for (let r = 1; r <= Math.min(6, ws.rowCount) && !headerRow; r++) {
     const m = new Map<string, number>();
-    ws.getRow(r).eachCell((cell, col) => {
-      const h = norm(cellText(cell.value));
+    ws.row(r).forEach((value, col) => {
+      const h = norm(cellText(value));
       const c = spec.cols.find((x) => norm(x.header) === h || (x.aliases ?? []).some((a) => norm(a) === h));
       if (c && !m.has(c.key)) m.set(c.key, col);
     });
@@ -124,10 +118,12 @@ function readTable(ws: ExcelJS.Worksheet, spec: SheetSpec, issues: Issue[]): Row
   }
   const rows: Row[] = [];
   for (let r = headerRow + 1; r <= ws.rowCount; r++) {
-    const row = ws.getRow(r);
     const get = (key: string) => {
       const col = map.get(key);
-      return col ? row.getCell(col).value : null;
+      if (!col) return null;
+      // A video cell can show a label and link elsewhere: the link is what counts.
+      if (key === "video") return ws.link(r, col) ?? ws.cell(r, col);
+      return ws.cell(r, col);
     };
     if (spec.cols.every((c) => !cellText(get(c.key)))) continue;
     rows.push({ row: r, get, text: (k) => cellText(get(k)), num: (k) => cellNumber(get(k)) });
@@ -139,9 +135,9 @@ function readTable(ws: ExcelJS.Worksheet, spec: SheetSpec, issues: Issue[]): Row
 
 export async function parseProgramWorkbook(data: ArrayBuffer | Uint8Array): Promise<ParseResult> {
   const issues: Issue[] = [];
-  const wb = new ExcelJS.Workbook();
+  let wb: Sheet[];
   try {
-    await wb.xlsx.load(data instanceof Uint8Array ? (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer) : data);
+    wb = await readXlsx(data);
   } catch {
     return { program: null, issues: [{ level: "error", sheet: "(file)", message: "This isn't a readable .xlsx file." }] };
   }
@@ -150,14 +146,14 @@ export async function parseProgramWorkbook(data: ArrayBuffer | Uint8Array): Prom
 
   // Program (field | value)
   const progWs = findSheet(wb, [INFO_SHEETS.program, "Programa general", "Resumen"]);
-  const fields: Record<string, ExcelJS.CellValue> = {};
+  const fields: Record<string, CellValue> = {};
   if (!progWs) err(INFO_SHEETS.program, 'Sheet "Program" is missing.');
   else {
-    progWs.eachRow((row) => {
-      const label = norm(cellText(row.getCell(1).value));
+    for (const { number } of progWs.rows()) {
+      const label = norm(cellText(progWs.cell(number, 1)));
       const f = PROGRAM_FIELDS.find((x) => norm(x.label) === label || x.aliases.some((a) => norm(a) === label));
-      if (f) fields[f.key] = row.getCell(2).value;
-    });
+      if (f) fields[f.key] = progWs.cell(number, 2);
+    }
   }
   const name = cellText(fields.name ?? null);
   const weeks = cellNumber(fields.weeks ?? null);
@@ -363,6 +359,8 @@ export async function parseProgramWorkbook(data: ArrayBuffer | Uint8Array): Prom
       name,
       description: cellText(fields.description ?? null),
       coachContext: cellText(fields.coachContext ?? null),
+      method: cellText(fields.method ?? null),
+      standardsBy: cellText(fields.standardsBy ?? null),
       weeks: W,
       sessions: sessions.map(({ row: _r, ...s }) => s),
       schedule,

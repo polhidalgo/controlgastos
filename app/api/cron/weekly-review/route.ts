@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSettings, getWeekSessions } from "@/lib/data";
 import { programWeek, todayISO } from "@/lib/dates";
-import { TOTAL_WEEKS } from "@/lib/program";
+import { getActiveProgram } from "@/lib/active-program";
 import { generateWeeklyReview } from "@/lib/review";
 
 export const dynamic = "force-dynamic";
@@ -14,9 +14,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const settings = await getSettings();
+  const [settings, program] = await Promise.all([getSettings(), getActiveProgram()]);
   const week = programWeek(settings.startDate, todayISO());
-  if (week < 1 || week > TOTAL_WEEKS) {
+  if (week < 1 || week > program.weeks) {
     return NextResponse.json({ skipped: `outside the program (week ${week})` });
   }
   const sessions = await getWeekSessions(week);

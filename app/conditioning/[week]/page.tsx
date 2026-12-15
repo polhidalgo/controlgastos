@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import { deleteSession, saveConditioning } from "@/lib/actions";
 import { getPlannedSession, getSettings } from "@/lib/data";
 import { todayISO, weekDayDate } from "@/lib/dates";
-import { CONDITIONING_NOTES, getConditioningWeek, PROTOCOLS, TOTAL_WEEKS } from "@/lib/program";
+import { getActiveProgram } from "@/lib/active-program";
+import { WEEKDAY_NAMES } from "@/lib/program-model";
 import type { Session } from "@/db/schema";
 import VideoLink from "@/app/components/VideoLink";
 import { cleanNum, heartRateData } from "@/lib/metrics";
@@ -22,20 +23,25 @@ export default async function ConditioningPage({
   searchParams: Promise<{ saved?: string }>;
 }) {
   const week = Number((await params).week);
-  if (!Number.isInteger(week) || week < 1 || week > TOTAL_WEEKS) notFound();
+  const program = await getActiveProgram();
+  const c = Number.isInteger(week) && week >= 1 && week <= program.weeks ? program.conditioningWeek(week) : undefined;
+  if (!c) notFound();
+  const W = program.weeks;
   const { saved } = await searchParams;
   const [settings, main, optional] = await Promise.all([
     getSettings(),
-    getPlannedSession("conditioning", week, "main"),
-    getPlannedSession("conditioning", week, "optional"),
+    getPlannedSession("conditioning", week, "main", program.id),
+    getPlannedSession("conditioning", week, "optional", program.id),
   ]);
-  const c = getConditioningWeek(week)!;
   const codes = new Set([c.main, c.alternative, c.optional].map((s) => s.slice(0, 2)));
-  const protocols = PROTOCOLS.filter((p) => codes.has(p.code));
-  // Default date: today when it falls in this program week, otherwise the planned Saturday.
+  const protocols = program.def.protocols.filter((p) => codes.has(p.code));
+  const condNotes = program.guide("Conditioning").map((g) => g.text);
+  // Default date: today when it falls in this program week, otherwise the planned conditioning day.
   const today = todayISO();
   const inWeek = today >= weekDayDate(settings.startDate, week, 0) && today <= weekDayDate(settings.startDate, week, 6);
-  const defaultDate = inWeek ? today : weekDayDate(settings.startDate, week, 5);
+  const condOffset = program.conditioningOffset;
+  const defaultDate = inWeek ? today : weekDayDate(settings.startDate, week, condOffset >= 0 ? condOffset : 5);
+  const condDay = condOffset >= 0 ? `on ${WEEKDAY_NAMES[condOffset]}` : "on another day";
 
   return (
     <div className="space-y-7">
@@ -43,12 +49,12 @@ export default async function ConditioningPage({
         back={{ href: "/program", label: "Program" }}
         title="Conditioning"
         badge={`Week ${week}`}
-        lead={`${c.system} — after lifting or on Saturday, never before strength.`}
+        lead={`${c.system} — after lifting or ${condDay}, never before strength.`}
         right={
           <div className="flex flex-wrap gap-2">
             <Link href="/import?target=conditioning-main" className="btn btn-outline btn-sm">⌚ Import from Zepp</Link>
             {week > 1 && <Link href={`/conditioning/${week - 1}`} className="pill"><Arrow dir="left" /> W{week - 1}</Link>}
-            {week < TOTAL_WEEKS && <Link href={`/conditioning/${week + 1}`} className="pill">W{week + 1} <Arrow /></Link>}
+            {week < W && <Link href={`/conditioning/${week + 1}`} className="pill">W{week + 1} <Arrow /></Link>}
           </div>
         }
       />
@@ -84,7 +90,7 @@ export default async function ConditioningPage({
               </div>
             ))}
             <ul className="space-y-1.5">
-              {CONDITIONING_NOTES.map((n) => <CheckItem key={n} muted>{n}</CheckItem>)}
+              {condNotes.map((n, i) => <CheckItem key={i} muted>{n}</CheckItem>)}
             </ul>
           </div>
         </details>

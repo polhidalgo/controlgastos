@@ -1,7 +1,7 @@
 import { PageHeader } from "../components/ui";
 import { getSettings } from "@/lib/data";
 import { programWeek, todayISO } from "@/lib/dates";
-import { TOTAL_WEEKS } from "@/lib/program";
+import { getActiveProgram } from "@/lib/active-program";
 import ImportForm from "./ImportForm";
 import { TARGETS, type TargetKey } from "./targets";
 
@@ -11,7 +11,7 @@ export default async function ImportPage({ searchParams }: { searchParams: Promi
   const { target } = await searchParams;
   const initial: TargetKey = TARGETS.find((t) => t.key === target)?.key ?? "mat";
   const isMat = initial === "mat";
-  const week = isMat ? 1 : Math.min(TOTAL_WEEKS, Math.max(1, programWeek((await getSettings()).startDate, todayISO())));
+  const week = isMat ? 1 : Math.min((await getActiveProgram()).weeks, Math.max(1, programWeek((await getSettings()).startDate, todayISO())));
   return (
     <div className="space-y-7">
       <PageHeader

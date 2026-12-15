@@ -6,7 +6,8 @@ import { sessions } from "@/db/schema";
 import { getSettings } from "./data";
 import { programWeek, TIMEZONE } from "./dates";
 import { FitImportError, parseFit, type StandardWorkout } from "./fit-import";
-import { getConditioningWeek, MAT_TYPES, TOTAL_WEEKS } from "./program";
+import { MAT_TYPES } from "./program-model";
+import { getActiveProgram } from "./active-program";
 
 export type ImportTarget = "mat" | "conditioning-main" | "conditioning-optional";
 
@@ -47,7 +48,7 @@ const matType = (t: string | null | undefined) => MAT_TYPES.find((m) => m.toLowe
 
 /** Parses a .fit file and stores it as a mat or conditioning session (merging with a hand-logged one when it matches). */
 export async function importWorkout(bytes: Uint8Array, opts: ImportOptions = {}): Promise<ImportResult> {
-  const settings = await getSettings();
+  const [settings, program] = await Promise.all([getSettings(), getActiveProgram()]);
   const w = parseFit(bytes, settings.maxHr);
   const date = brisbaneDate(w.startedAt);
   const week = programWeek(settings.startDate, date);
@@ -96,7 +97,7 @@ export async function importWorkout(bytes: Uint8Array, opts: ImportOptions = {})
       : await db
           .select()
           .from(sessions)
-          .where(and(eq(sessions.kind, "mat"), eq(sessions.date, date), isNull(sessions.externalId)));
+          .where(and(eq(sessions.kind, "mat"), eq(sessions.date, date), isNull(sessions.externalId), eq(sessions.programId, program.id)));
     // Merge into the hand-logged mat session of that day, but only when it's unambiguous.
     const existing = byExternal ?? (manual.length === 1 ? manual[0] : undefined);
     const set = {
@@ -113,14 +114,14 @@ export async function importWorkout(bytes: Uint8Array, opts: ImportOptions = {})
       sessionId = existing.id;
       action = byExternal ? "updated" : "merged";
     } else {
-      const [row] = await db.insert(sessions).values(set).returning({ id: sessions.id });
+      const [row] = await db.insert(sessions).values({ ...set, programId: program.id }).returning({ id: sessions.id });
       sessionId = row.id;
       action = "created";
     }
   } else {
-    if (week < 1 || week > TOTAL_WEEKS) throw new Error(`That workout is outside the 8-week program (week ${week}).`);
+    if (week < 1 || week > program.weeks) throw new Error(`That workout is outside the ${program.weeks}-week program (week ${week}).`);
     const day = target === "conditioning-optional" ? "optional" : "main";
-    const plan = getConditioningWeek(week);
+    const plan = program.conditioningWeek(week);
     const keyword = opts.type?.trim().toLowerCase();
     // An explicit choice wins; otherwise keep what was logged by hand, else the week's plan.
     const chosen =
@@ -135,9 +136,9 @@ export async function importWorkout(bytes: Uint8Array, opts: ImportOptions = {})
     };
     const [row] = await db
       .insert(sessions)
-      .values({ kind: "conditioning", week, day, ...set })
+      .values({ programId: program.id, kind: "conditioning", week, day, ...set })
       .onConflictDoUpdate({
-        target: [sessions.kind, sessions.week, sessions.day],
+        target: [sessions.programId, sessions.kind, sessions.week, sessions.day],
         targetWhere: sql`kind IN ('strength', 'conditioning')`,
         set: {
           ...set,

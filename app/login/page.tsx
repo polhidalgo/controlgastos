@@ -1,15 +1,32 @@
 import { Art, Floater, Marquee, Wordmark } from "../components/ui";
 import LoginForm from "./LoginForm";
+import { getActiveProgram } from "@/lib/active-program";
+import { currentProgramDefinition } from "@/lib/program-format/current";
+
+/** "8-week block" and "Charles Allan Price's method · 8 weeks · 3 days" for the program in use. */
+async function programLine(): Promise<{ badge: string; line: string }> {
+  let def = currentProgramDefinition();
+  try {
+    def = (await getActiveProgram()).def;
+  } catch {
+    // The login page never fails on the database: fall back to the built-in program's wording.
+  }
+  const n = def.sessions.length;
+  return {
+    badge: `${def.weeks}-week block`,
+    line: [def.method.trim(), `${def.weeks} weeks`, `${n} day${n === 1 ? "" : "s"}`].filter(Boolean).join(" · "),
+  };
+}
 
 const WORDS = ["Wrestling", "Grappling", "Max strength", "Power", "Plyometrics", "Conditioning", "Weightlifting", "Recovery"];
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
-  const { next } = await searchParams;
+  const [{ next }, info] = await Promise.all([searchParams, programLine()]);
   return (
     <div className="min-h-screen flex flex-col">
       <header className="flex items-center justify-between px-5 md:px-10 pb-4" style={{ paddingTop: "max(1rem, env(safe-area-inset-top))" }}>
         <Wordmark />
-        <span className="badge-black text-sm">8-week block</span>
+        <span className="badge-black text-sm">{info.badge}</span>
       </header>
 
       <main className="flex-1 px-3 md:px-10 pb-6">
@@ -37,7 +54,7 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
 
         <footer className="mt-3 rounded-[2rem] py-14 flex flex-col items-center gap-5 overflow-hidden" style={{ background: "var(--sidebar)" }}>
           <Art name="logo" className="w-[min(70vw,420px)] hover-wobble" alt="S&C" />
-          <p className="text-sm font-semibold text-white/60">Charles Allan Price's method · 8 weeks · 3 days</p>
+          <p className="text-sm font-semibold text-white/60">{info.line}</p>
         </footer>
       </main>
     </div>

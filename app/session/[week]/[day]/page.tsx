@@ -1,7 +1,7 @@
 import { notFound } from "next/navigation";
 import { getAllSwaps, getLastPerformance, getPlannedSession, getSessionLogs, getSettings } from "@/lib/data";
-import { DAY_INFO, exerciseCatalog, getDayExercises, getWeekMeta, plannedContacts, targetLoad, TOTAL_WEEKS, type StrengthDay } from "@/lib/program";
-import { exerciseByKey } from "@/lib/metrics";
+import { targetLoad } from "@/lib/program-model";
+import { getActiveProgram, programModels } from "@/lib/active-program";
 import { cleanNum } from "@/lib/metrics";
 import SessionLogger, { type SetState } from "./SessionLogger";
 import Segmented from "@/app/components/Segmented";
@@ -12,11 +12,14 @@ export const dynamic = "force-dynamic";
 export default async function SessionPage({ params }: { params: Promise<{ week: string; day: string }> }) {
   const { week: w, day: d } = await params;
   const week = Number(w);
-  const day = d.toUpperCase() as StrengthDay;
-  if (!Number.isInteger(week) || week < 1 || week > TOTAL_WEEKS || !["A", "B", "C"].includes(day)) notFound();
+  const program = await getActiveProgram();
+  const wanted = decodeURIComponent(d);
+  const day = program.codes.find((c) => c === wanted) ?? program.codes.find((c) => c.toUpperCase() === wanted.toUpperCase());
+  if (!day || !Number.isInteger(week) || week < 1 || week > program.weeks) notFound();
+  const exercises = program.dayExercises(week, day);
+  if (!exercises.length) notFound();
 
-  const session = await getPlannedSession("strength", week, day);
-  const exercises = getDayExercises(week, day);
+  const session = await getPlannedSession("strength", week, day, program.id);
   // 1RMs as they stood before this session, so today's own sets don't shift today's targets.
   const [settings, logs, lastPerf, allSwaps] = await Promise.all([
     getSettings({ excludeSessionId: session?.id }),
@@ -25,9 +28,13 @@ export default async function SessionPage({ params }: { params: Promise<{ week: 
     getLastPerformance("all", session?.id),
     getAllSwaps(),
   ]);
+  // Swaps in any program: the planned name comes from the program the swap was logged in.
+  const models = await programModels(allSwaps.map((x) => x.programId));
   const swapHistory = allSwaps
     .filter((x) => x.sessionId !== session?.id)
-    .map((x) => ({ plannedName: exerciseByKey(x.exerciseKey)?.name ?? "", exerciseName: x.exerciseName }));
+    .map((x) => ({ plannedName: models.get(x.programId)?.exerciseByKey(x.exerciseKey)?.name ?? "", exerciseName: x.exerciseName }));
+  const info = program.session(day);
+  const weekCodes = program.codes.filter((c) => program.dayExercises(week, c).length);
 
   const sets: Record<string, SetState> = {};
   for (const s of logs.sets) {
@@ -45,14 +52,14 @@ export default async function SessionPage({ params }: { params: Promise<{ week: 
     <div className="space-y-6">
       <PageHeader
         back={{ href: "/program", label: "Program" }}
-        title={`Day ${day}`}
+        title={info?.name ?? `Day ${day}`}
         badge={`Week ${week}`}
-        lead={`${getWeekMeta(week)?.meso} · ${DAY_INFO[day].focus}`}
+        lead={[program.weekMeta(week)?.meso, info?.focus].filter(Boolean).join(" · ")}
         right={
           <Segmented
             size="lg"
             active={day}
-            items={(["A", "B", "C"] as StrengthDay[]).map((x) => ({ key: x, label: x, href: `/session/${week}/${x}` }))}
+            items={weekCodes.map((x) => ({ key: x, label: x, href: `/session/${week}/${encodeURIComponent(x)}` }))}
           />
         }
       />
@@ -61,7 +68,7 @@ export default async function SessionPage({ params }: { params: Promise<{ week: 
         day={day}
         exercises={exercises}
         targets={targets}
-        plannedContacts={plannedContacts(week, day)}
+        plannedContacts={program.plannedContacts(week, day)}
         session={
           session
             ? {
@@ -82,8 +89,9 @@ export default async function SessionPage({ params }: { params: Promise<{ week: 
         initialNotes={notes}
         lastPerf={lastPerf}
         oneRms={settings.oneRms}
+        lifts={program.lifts}
         initialSwaps={Object.fromEntries(logs.swaps.map((x) => [x.exerciseKey, x.exerciseName]))}
-        catalog={exerciseCatalog()}
+        catalog={program.catalog()}
         swapHistory={swapHistory}
       />
     </div>

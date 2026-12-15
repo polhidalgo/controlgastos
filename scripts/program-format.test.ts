@@ -4,14 +4,34 @@
 // 3. Broken files are refused with the right sheet/row; Spanish headers and week ranges are read.
 import { writeFileSync } from "node:fs";
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { currentProgramDefinition } from "../lib/program-format/current";
 import { buildWorkbook } from "../lib/program-format/xlsx-write";
 import { parseProgramWorkbook, type Issue } from "../lib/program-format/xlsx-read";
 import { standardResults } from "../lib/program-format/standards";
 import { exerciseKey, type ProgramDefinition } from "../lib/program-format/definition";
+import * as legacy from "../lib/program";
 import { EXERCISES, WEEKS, adjustForReadiness, isMainLift, tracksLoad } from "../lib/program";
-import { DAY_OFFSET, planForOffset } from "../lib/dates";
-import { standardsProgress } from "../lib/one-rm";
+import * as model from "../lib/program-model";
+import { ProgramModel } from "../lib/program-model";
+
+// The week the app had before programs were importable (Mon A, Tue mat, Wed B, Thu mat + optional, Fri C, Sat cond, Sun rest).
+const LEGACY_PLAN = [
+  { type: "strength", day: "A" },
+  { type: "mat", optionalConditioning: false },
+  { type: "strength", day: "B" },
+  { type: "mat", optionalConditioning: true },
+  { type: "strength", day: "C" },
+  { type: "conditioning" },
+  { type: "rest" },
+];
+// Standards card values from the code before programs were importable (lib/one-rm standardsProgress), for these samples.
+const STANDARD_SAMPLES = [
+  { oneRms: { squat: 120, deadlift: 150, bench: 100, pullUp: 43, bss: 40, hangClean: null, powerClean: null }, bw: 79 },
+  { oneRms: { squat: 160, deadlift: 170, bench: 113, pullUp: 20, bss: 46, hangClean: 74.5, powerClean: 85 }, bw: 80 },
+  { oneRms: { squat: null, deadlift: 101.5, bench: null, pullUp: null, bss: null, hangClean: 60, powerClean: null }, bw: null },
+];
+const LEGACY_STANDARDS = [[[76,"1RM 120 kg","158 kg"],[95,"1RM 150 kg","158 kg"],[84,"1RM 100 kg","118.5 kg"],[65,"≈ +25.5 kg × 5","+39.5 kg × 5"],[80,"≈ 31.5 kg/hand × 8","31.5–39.5 kg/hand × 8"],[null,null,"79–118.5 kg"]],[[100,"1RM 160 kg","160 kg"],[106,"1RM 170 kg","160 kg"],[94,"1RM 113 kg","120 kg"],[14,"≈ +5.5 kg × 5","+40 kg × 5"],[90,"≈ 36 kg/hand × 8","32–40 kg/hand × 8"],[106,"1RM 85 kg","80–120 kg"]],[[null,null,null],[null,"1RM 101.5 kg",null],[null,null,null],[null,null,null],[null,null,null],[null,"1RM 60 kg",null]]];
 
 let failed = 0;
 const check = (name: string, ok: boolean, info = "") => {
@@ -65,9 +85,9 @@ async function main() {
   );
   check("Jump contacts per week/day equal the app's", contactsOk);
   const scheduleOk = def.schedule.every((d, i) => {
-    const p = planForOffset(i);
+    const p = LEGACY_PLAN[i];
     return p.type === "strength"
-      ? d.plan === "Session" && d.session === p.day && DAY_OFFSET[p.day] === i
+      ? d.plan === "Session" && d.session === p.day
       : p.type === "mat"
         ? d.plan === (p.optionalConditioning ? "Mat + optional conditioning" : "Mat")
         : p.type === "conditioning"
@@ -82,7 +102,7 @@ async function main() {
   const T = (e: ProgramDefinition["exercises"][number]) => ({
     load: e.type !== "Warm-up" && e.type !== "Jump",
     main: e.type === "Main" || e.type === "Weightlifting",
-    amber: e.type === "Main" || e.type === "Jump",
+    amber: e.type === "Main" || (e.type === "Jump" && e.contactsPerSet > 0),
     redSkip: e.type === "Main" || e.type === "Jump" || e.type === "Power",
   });
   const diffs: string[] = [];
@@ -93,22 +113,65 @@ async function main() {
     const app = { load: tracksLoad(ex), main: isMainLift(ex), amber: amberApp, redSkip: adjustForReadiness(ex, "red").skipped };
     for (const k of Object.keys(t) as (keyof typeof t)[]) if (t[k] !== app[k]) diffs.push(`${ex.key} ${ex.block} ${k}: type ${t[k]} / app ${app[k]}`);
   });
-  const onlyUpperBody = diffs.every((d) => d.includes("Upper-body contrast") && d.includes("amber"));
-  check("Types reproduce load / main-lift / traffic-light rules", onlyUpperBody, diffs.length ? `${diffs.length} differences, all "Upper-body contrast amber": ${onlyUpperBody}` : "identical");
+  check("Types reproduce load / main-lift / traffic-light rules exactly", diffs.length === 0, diffs.slice(0, 3).join(" | "));
 
   // Standards from the sheets = the app's standards card
-  const samples = [
-    { oneRms: { squat: 120, deadlift: 150, bench: 100, pullUp: 43, bss: 40, hangClean: null, powerClean: null }, bw: 79 },
-    { oneRms: { squat: 160, deadlift: 170, bench: 113, pullUp: 20, bss: 46, hangClean: 74.5, powerClean: 85 }, bw: 80 },
-  ];
-  const stOk = samples.every(({ oneRms, bw }) => {
-    const a = standardsProgress(oneRms, bw).map((s) => [s.pct, s.mineText, s.goalText]);
+  const stOk = STANDARD_SAMPLES.every(({ oneRms, bw }, i) => {
+    const a = LEGACY_STANDARDS[i];
     const b = standardResults(def.standards, def.lifts, oneRms, bw).map((s) => [s.pct, s.mineText, s.goalText]);
     const d = firstDiff(a, b);
     if (d) console.log("     ", d);
     return !d;
   });
   check("Standards from the Standards/Lifts sheets equal the app's card", stOk);
+
+  // 2b. The program model built from the definition behaves like the old fixed code, week by week.
+  const pm = new ProgramModel("00000000-0000-0000-0000-000000000001", def, "2026-12-14", "active");
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const strip = (e: any) =>
+    [e.key, e.week, e.day, e.order, e.block, e.name, e.sets, e.setsLabel, e.reps, e.intensity, e.pct, e.ref, e.rest, e.notes, e.video, e.contactsPerSet];
+  const modelDiffs: string[] = [];
+  const rms = { squat: 140, deadlift: 180, bench: 100, hangSnatch: 60, hangClean: 80, powerClean: 85, pullUp: 30, bss: 36 };
+  for (let w = 1; w <= 8; w++) {
+    const lm = legacy.getWeekMeta(w)!;
+    const nm = pm.weekMeta(w)!;
+    if (lm.meso !== nm.meso || lm.contacts.total !== nm.contacts.total) modelDiffs.push(`week ${w} meta`);
+    if (pm.conditioningWeek(w)?.system !== legacy.getConditioningWeek(w)?.system) modelDiffs.push(`week ${w} conditioning`);
+    for (const d of ["A", "B", "C"] as const) {
+      const a = legacy.getDayExercises(w, d);
+      const b = pm.dayExercises(w, d);
+      const x = firstDiff(a.map(strip), b.map(strip));
+      if (x) modelDiffs.push(`W${w}${d} exercises ${x}`);
+      if (legacy.plannedContacts(w, d) !== pm.plannedContacts(w, d)) modelDiffs.push(`W${w}${d} contacts`);
+      if (lm.contacts[d] !== nm.contacts[d]) modelDiffs.push(`W${w}${d} meta contacts`);
+      for (const r of ["green", "amber", "red"] as const) {
+        const la = a.map((e) => legacy.adjustForReadiness(e, r));
+        const nb = b.map((e) => model.adjustForReadiness(e, r));
+        const y = firstDiff(la.map((v) => [v.sets, v.skipped, v.note ?? null]), nb.map((v) => [v.sets, v.skipped, v.note ?? null]));
+        if (y) modelDiffs.push(`W${w}${d} ${r} ${y}`);
+      }
+      a.forEach((e, i) => {
+        const n = b[i];
+        if (legacy.tracksLoad(e) !== model.tracksLoad(n)) modelDiffs.push(`${e.key} tracksLoad`);
+        if (legacy.isMainLift(e) !== model.isMainLift(n)) modelDiffs.push(`${e.key} isMainLift`);
+        if ((e.block === legacy.WARMUP_BLOCK) !== model.isWarmup(n)) modelDiffs.push(`${e.key} warm-up`);
+        if (legacy.restSeconds(e.rest) !== model.restSeconds(n.rest)) modelDiffs.push(`${e.key} rest`);
+        if (legacy.targetLoad(e, rms) !== model.targetLoad(n, rms)) modelDiffs.push(`${e.key} target`);
+      });
+      const lg = legacy.groupBySuperset(a).map((g) => `${g.group}/${g.block}:${g.items.map((e) => e.key).join("+")}`).join(" ");
+      const ng = model.groupBySuperset(b).map((g) => `${g.group}/${g.block}:${g.items.map((e) => e.key).join("+")}`).join(" ");
+      if (lg !== ng) modelDiffs.push(`W${w}${d} supersets`);
+      if (pm.session(d)?.focus !== legacy.DAY_INFO[d].focus || pm.session(d)?.weekday !== legacy.DAY_INFO[d].weekday) modelDiffs.push(`${d} info`);
+    }
+  }
+  LEGACY_PLAN.forEach((p, i) => {
+    const x = firstDiff(p, pm.planForOffset(i));
+    if (x) modelDiffs.push(`plan offset ${i}: ${x}`);
+  });
+  if (firstDiff(legacy.exerciseCatalog(), pm.catalog())) modelDiffs.push("swap catalog");
+  for (const e of EXERCISES) if (pm.exerciseByKey(e.key)?.name !== e.name) modelDiffs.push(`${e.key} by key`);
+  if (pm.weeks !== 8 || pm.codes.join() !== "A,B,C" || !pm.hasContacts || !pm.hasConditioning || pm.conditioningOffset !== 5) modelDiffs.push("shape");
+  check("Program model reproduces the old fixed program (exercises, contacts, traffic light, targets, week)", modelDiffs.length === 0, modelDiffs.slice(0, 4).join(" | "));
 
   // 3a. Broken file: refused with sheet, row and column
   const bad = buildWorkbook(def, null);
@@ -170,6 +233,27 @@ async function main() {
   );
   const rEs = await parseProgramWorkbook(await toBuffer(es));
   check("Spanish headers accepted; optional sheets can be removed", !!rEs.program && rEs.program.exercises.length === def.exercises.length, rEs.issues.filter((i) => i.level === "error").slice(0, 3).map(issueText).join(" | "));
+
+  // 3d. Files saved by other apps: absolute part paths, prefixed XML, inline strings, notes stored elsewhere.
+  //     (ExcelJS's own reader crashed on notes saved by Python/openpyxl; the reader only needs cell values.)
+  const zip = await JSZip.loadAsync(buf);
+  const relsPath = "xl/_rels/workbook.xml.rels";
+  zip.file(relsPath, (await zip.file(relsPath)!.async("string")).replace(/Target="(?!\/)([^"]+)"/g, 'Target="/xl/$1"'));
+  for (const f of Object.keys(zip.files).filter((n) => /^xl\/worksheets\/_rels\/.+\.rels$/.test(n))) {
+    zip.file(f, (await zip.file(f)!.async("string")).replace(/Target="\.\.\/([^"]+)"/g, 'Target="/xl/$1"'));
+  }
+  // Every shared string written inline instead, the way some apps save.
+  const sst = [...(await zip.file("xl/sharedStrings.xml")!.async("string")).matchAll(/<si>([\s\S]*?)<\/si>/g)].map((m) => m[1]);
+  for (const f of Object.keys(zip.files).filter((n) => /^xl\/worksheets\/sheet\d+\.xml$/.test(n))) {
+    const x = (await zip.file(f)!.async("string")).replace(/<c ([^>]*?)t="s"([^>]*)><v>(\d+)<\/v><\/c>/g, (_m, a, b, i) => `<c ${a}t="inlineStr"${b}><is>${sst[Number(i)]}</is></c>`);
+    zip.file(f, x);
+  }
+  const sheet1 = await zip.file("xl/worksheets/sheet7.xml")!.async("string");
+  const wbRels = await zip.file(relsPath)!.async("string");
+  if (!sheet1.includes('t="inlineStr"') || !wbRels.includes('Target="/xl/worksheets/')) throw new Error("foreign-file fixture didn't change the file");
+  const foreign = await zip.generateAsync({ type: "uint8array" });
+  const rf = await parseProgramWorkbook(foreign);
+  check("A file saved by another app (absolute paths, inline strings, notes) reads the same", JSON.stringify(rf.program) === JSON.stringify(def), rf.issues.slice(0, 2).map((i) => i.message).join(" | "));
 
   // 3c. Blank template: readable, says what's missing
   const blank = await parseProgramWorkbook(await toBuffer(buildWorkbook(null, null)));

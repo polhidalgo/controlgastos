@@ -17,8 +17,33 @@ import {
   WEIGHTLIFTING_GUIDE,
   type StrengthDay,
 } from "../program";
-import { ONE_RM_KEYS, ONE_RM_LIFTS } from "../one-rm";
-import { FORMAT_VERSION, type ExerciseType, type ProgramDefinition, type ScheduleDay } from "./definition";
+import { FORMAT_VERSION, type ExerciseType, type LiftDef, type ProgramDefinition, type ScheduleDay } from "./definition";
+
+/** The 1RMs of the built-in program (they were fixed in lib/one-rm.ts before programs were importable). */
+export const BUILT_IN_LIFTS: LiftDef[] = [
+  { key: "squat", name: "Back squat", short: "squat", unit: "kg", kind: "strength", exercises: ["Back Squat", "Back Squat w/2 second Pause at bottom"] },
+  { key: "deadlift", name: "Deadlift", short: "deadlift", unit: "kg", kind: "strength", exercises: ["Barbell Deadlift"] },
+  { key: "bench", name: "Bench press", short: "bench", unit: "kg", kind: "strength", exercises: ["Barbell Bench", "Bench Press w/2 second pause"] },
+  {
+    key: "hangSnatch",
+    name: "Hang power snatch",
+    short: "hang power snatch",
+    unit: "kg",
+    kind: "weightlifting",
+    exercises: ["High Pull + Hang Snatch + Overhead Squat (complex)", "Hang Power Snatch", "Hang Power Snatch + Hang Snatch (complex)"],
+  },
+  { key: "hangClean", name: "Hang power clean", short: "hang power clean", unit: "kg", kind: "weightlifting", exercises: ["Hang Power Clean"] },
+  { key: "powerClean", name: "Power clean (floor)", short: "power clean", unit: "kg", kind: "weightlifting", exercises: ["Power Clean (from the floor)"] },
+  {
+    key: "pullUp",
+    name: "Weighted pull-up",
+    short: "weighted pull-up",
+    unit: "+kg",
+    kind: "bodyweight",
+    exercises: ["Weighted Pull Ups", "Pull Up - neutral/weighted", "Chest To Bar Pull Up"],
+  },
+  { key: "bss", name: "Bulgarian split squat", short: "Bulgarian split squat", unit: "kg/hand", kind: "strength", exercises: ["Bulgarian Split Squat"] },
+];
 
 /** Block names of the current program → the standard exercise types (same app behaviour). */
 export const TYPE_OF_BLOCK: Record<string, ExerciseType> = {
@@ -48,7 +73,13 @@ const range = (weeks: string): [number, number] => {
   return [a, b ?? a];
 };
 
+let memo: ProgramDefinition | null = null;
+/** Built once per server instance; treat as read-only. */
 export function currentProgramDefinition(): ProgramDefinition {
+  return (memo ??= buildCurrentProgramDefinition());
+}
+
+function buildCurrentProgramDefinition(): ProgramDefinition {
   const days: ScheduleDay["day"][] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const schedule: ScheduleDay[] = WEEK_TEMPLATE.map((t, i) => {
     const session = /^Day ([A-C])$/.exec(t.session)?.[1] ?? null;
@@ -75,6 +106,8 @@ export function currentProgramDefinition(): ProgramDefinition {
     name: "8-week S&C · wrestling & grappling (advanced)",
     description: "Based on Charles Allan Price's method and the plyometrics study base.",
     coachContext: COACH_CONTEXT,
+    method: "Charles Allan Price's method",
+    standardsBy: "Charles",
     weeks: TOTAL_WEEKS,
     sessions: (["A", "B", "C"] as StrengthDay[]).map((code) => ({ code, name: `Day ${code}`, focus: DAY_INFO[code].focus, duration: "60–70 min" })),
     schedule,
@@ -91,7 +124,7 @@ export function currentProgramDefinition(): ProgramDefinition {
         conditioning: m.conditioning,
       };
     }),
-    weekNotes: WEEKS.map((w) => ({ week: w.week, note: /^no/i.test(w.dropHeight) ? "No drop jumps" : `Drop jumps ${w.dropHeight}` })),
+    weekNotes: WEEKS.map((w) => ({ week: w.week, note: /^no/i.test(w.dropHeight) ? "no drop jumps" : `${w.dropHeight} drops` })),
     exercises: EXERCISES.map((e) => ({
       week: e.week,
       session: e.day,
@@ -110,10 +143,7 @@ export function currentProgramDefinition(): ProgramDefinition {
       video: e.video,
       contactsPerSet: e.contactsPerSet,
     })),
-    lifts: ONE_RM_KEYS.map((key) => {
-      const l = ONE_RM_LIFTS[key];
-      return { key, name: l.label, short: l.short, unit: l.unit, kind: l.kind, exercises: [...l.exercises] };
-    }),
+    lifts: BUILT_IN_LIFTS.map((l) => ({ ...l, exercises: [...l.exercises] })),
     standards: [
       { label: "Back squat", target: "2 × bodyweight", goal: 2, rangeFrom: null, rangeTo: null, reps: 1, lifts: ["squat"] },
       { label: "Deadlift", target: "2 × bodyweight", goal: 2, rangeFrom: null, rangeTo: null, reps: 1, lifts: ["deadlift"] },

@@ -1,7 +1,8 @@
 import "server-only";
 import { completeSession, saveExerciseNote, saveSet, saveSwap, startStrengthSession, updateSessionMeta } from "./actions";
-import { exerciseByKey } from "./metrics";
 import type { Op } from "./offline-queue";
+import { getActiveProgram } from "./active-program";
+import type { ProgramModel } from "./program-model";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -10,14 +11,14 @@ const num = (v: unknown) => (v === null || (typeof v === "number" && Number.isFi
 const str = (v: unknown, max = 2000) => (v === null || (typeof v === "string" && v.length <= max) ? v : undefined);
 
 /** Shape check for an op from the phone; anything odd is refused (and dropped by the client). */
-function valid(raw: unknown): raw is Op & { key: string } {
+function valid(raw: unknown, program: ProgramModel): raw is Op & { key: string } {
   const o = raw as Record<string, unknown>;
   if (!o || typeof o !== "object" || typeof o.key !== "string" || typeof o.sessionId !== "string" || !UUID.test(o.sessionId)) return false;
   switch (o.type) {
     case "start":
       return (
-        Number.isInteger(o.week) && (o.week as number) >= 1 && (o.week as number) <= 8 &&
-        ["A", "B", "C"].includes(o.day as string) && DATE.test(String(o.date)) && !Number.isNaN(Date.parse(String(o.startedAt))) &&
+        Number.isInteger(o.week) && (o.week as number) >= 1 && (o.week as number) <= program.weeks &&
+        program.codes.includes(o.day as string) && DATE.test(String(o.date)) && !Number.isNaN(Date.parse(String(o.startedAt))) &&
         READINESS.includes(o.readiness as string) && num(o.cmjCm) !== undefined && num(o.bodyweight) !== undefined
       );
     case "meta": {
@@ -35,7 +36,7 @@ function valid(raw: unknown): raw is Op & { key: string } {
       return typeof o.exerciseKey === "string" && typeof o.note === "string" && o.note.length <= 2000;
     case "swap":
       return (
-        typeof o.exerciseKey === "string" && !!exerciseByKey(o.exerciseKey) &&
+        typeof o.exerciseKey === "string" && !!program.exerciseByKey(o.exerciseKey) &&
         (o.exerciseName === null || (typeof o.exerciseName === "string" && o.exerciseName.trim().length >= 1 && o.exerciseName.length <= 80))
       );
     case "finish":
@@ -53,8 +54,9 @@ function valid(raw: unknown): raw is Op & { key: string } {
 export async function applyOps(ops: unknown[]) {
   const idMap: Record<string, string> = {};
   const failed: string[] = [];
+  const program = await getActiveProgram();
   for (const raw of ops) {
-    if (!valid(raw)) {
+    if (!valid(raw, program)) {
       failed.push(String((raw as { key?: unknown })?.key ?? ""));
       continue;
     }

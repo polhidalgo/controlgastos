@@ -2,7 +2,7 @@
 
 import { useActionState, useState } from "react";
 import { importWorkoutAction } from "@/lib/actions";
-import { MAT_TYPES } from "@/lib/program";
+import { MAT_TYPES } from "@/lib/program-model";
 import { TARGETS, type TargetKey } from "./targets";
 
 

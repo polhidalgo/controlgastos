@@ -3,10 +3,9 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { runReviewNow } from "@/lib/actions";
-import { TOTAL_WEEKS } from "@/lib/program";
 import { CheckIcon, Chevron } from "../components/ui";
 
-export default function RunReview({ currentWeek, reviewed }: { currentWeek: number; reviewed: number[] }) {
+export default function RunReview({ currentWeek, weeks, reviewed }: { currentWeek: number; weeks: number; reviewed: number[] }) {
   const router = useRouter();
   const [week, setWeek] = useState(currentWeek);
   const [open, setOpen] = useState(false);
@@ -49,7 +48,7 @@ export default function RunReview({ currentWeek, reviewed }: { currentWeek: numb
           {open && (
             <div className="animate-pop absolute left-0 top-[calc(100%+0.5rem)] z-50 w-[16rem] rounded-[1.4rem] bg-white shadow-[0_24px_60px_-20px_rgba(0,0,0,0.35)] border overflow-hidden" style={{ borderColor: "var(--border)" }}>
               <ul className="p-2 max-h-80 overflow-y-auto">
-                {Array.from({ length: TOTAL_WEEKS }, (_, i) => i + 1).map((w) => (
+                {Array.from({ length: weeks }, (_, i) => i + 1).map((w) => (
                   <li key={w}>
                     <button
                       type="button"

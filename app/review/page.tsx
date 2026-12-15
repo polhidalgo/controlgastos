@@ -1,7 +1,7 @@
 import ReactMarkdown from "react-markdown";
 import { getReviews, getSettings } from "@/lib/data";
 import { prettyDate, programWeek, todayISO } from "@/lib/dates";
-import { TOTAL_WEEKS } from "@/lib/program";
+import { getActiveProgram } from "@/lib/active-program";
 import { Art, Chevron, PageHeader, Poster } from "../components/ui";
 import RunReview from "./RunReview";
 
@@ -9,8 +9,8 @@ export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 export default async function ReviewPage() {
-  const [settings, reviews] = await Promise.all([getSettings(), getReviews()]);
-  const current = Math.min(Math.max(programWeek(settings.startDate, todayISO()), 1), TOTAL_WEEKS);
+  const [settings, reviews, program] = await Promise.all([getSettings(), getReviews(), getActiveProgram()]);
+  const current = Math.min(Math.max(programWeek(settings.startDate, todayISO()), 1), program.weeks);
 
   return (
     <div className="space-y-7">
@@ -21,7 +21,7 @@ export default async function ReviewPage() {
       />
 
       <div className="relative z-20 animate-slide-up" style={{ animationDelay: "80ms" }}>
-        <RunReview currentWeek={current} reviewed={reviews.map((r) => r.week)} />
+        <RunReview currentWeek={current} weeks={program.weeks} reviewed={reviews.map((r) => r.week)} />
       </div>
 
       {reviews.length === 0 && (

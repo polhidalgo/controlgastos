@@ -1,14 +1,15 @@
 import { saveSettings } from "@/lib/actions";
 import { getSettings } from "@/lib/data";
-import { ONE_RM_KEYS, ONE_RM_LIFTS, sourceText } from "@/lib/one-rm";
+import { getActiveProgram } from "@/lib/active-program";
+import { sourceText } from "@/lib/one-rm";
 import { PageHeader, Poster, Toast } from "../components/ui";
 
 export const dynamic = "force-dynamic";
 
-const UNIT_HINT = { kg: "kg", "+kg": "kg added on the belt", "kg/hand": "kg per dumbbell" } as const;
+const UNIT_HINT: Record<string, string> = { kg: "kg", "+kg": "kg added on the belt", "kg/hand": "kg per dumbbell" };
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
-  const [{ saved }, settings] = await Promise.all([searchParams, getSettings()]);
+  const [{ saved }, settings, program] = await Promise.all([searchParams, getSettings(), getActiveProgram()]);
 
   return (
     <div className="space-y-7">
@@ -31,15 +32,15 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
         </label>
         <div className="space-y-3">
           <p className="text-xl font-extrabold tracking-tight pt-2">1RM</p>
-          {ONE_RM_KEYS.map((k) => {
-            const lift = ONE_RM_LIFTS[k];
+          {program.lifts.map((lift) => {
+            const k = lift.key;
             const info = settings.oneRmInfo[k];
             return (
               <label key={k} className="block">
                 <span className="flex items-center justify-between gap-3">
                   <span className="min-w-0">
-                    <span className="font-semibold block">{lift.label}</span>
-                    <span className="block text-xs" style={{ color: "var(--muted)" }}>{UNIT_HINT[lift.unit]}</span>
+                    <span className="font-semibold block">{lift.name}</span>
+                    <span className="block text-xs" style={{ color: "var(--muted)" }}>{UNIT_HINT[lift.unit] ?? lift.unit}</span>
                   </span>
                   <span className="flex items-center gap-1.5 shrink-0">
                     {lift.unit === "+kg" && <span className="font-bold" style={{ color: "var(--muted)" }}>+</span>}

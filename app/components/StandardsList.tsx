@@ -1,7 +1,7 @@
-import type { StandardProgress } from "@/lib/one-rm";
+import type { StandardResult } from "@/lib/program-format/standards";
 
-/** Charles' strength standards with a bar to each goal (Guide and Progress). */
-export default function StandardsList({ rows }: { rows: StandardProgress[] }) {
+/** The program's strength standards with a bar to each goal (Guide and Progress). */
+export default function StandardsList({ rows }: { rows: StandardResult[] }) {
   return (
     <ul className="grid gap-4 md:grid-cols-2">
       {rows.map((s) => (

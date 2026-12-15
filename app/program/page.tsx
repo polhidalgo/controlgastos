@@ -1,24 +1,30 @@
 import Link from "next/link";
 import { getAllSessions, getSettings } from "@/lib/data";
 import { prettyDate, programWeek, todayISO, weekDayDate } from "@/lib/dates";
-import { DAY_INFO, getConditioningWeek, getDayExercises, isMainLift, MESOCYCLES, targetLoad, WEEKS, type StrengthDay } from "@/lib/program";
+import { getActiveProgram } from "@/lib/active-program";
+import { isMainLift, numberWord, targetLoad, type ProgramModel } from "@/lib/program-model";
 import type { Session } from "@/db/schema";
-import { Art, Arrow, CheckIcon, CheckItem, Chevron, DAY_STYLE, PageHeader } from "../components/ui";
+import { Art, Arrow, CheckIcon, CheckItem, Chevron, PageHeader, sessionStyle } from "../components/ui";
 
 export const dynamic = "force-dynamic";
 
 const MESO_ART = ["kettlebell", "plate_red", "coil_green"] as const;
 
 export default async function ProgramPage() {
-  const [settings, sessions] = await Promise.all([getSettings(), getAllSessions()]);
+  const [settings, sessions, program] = await Promise.all([getSettings(), getAllSessions(), getActiveProgram()]);
   const current = programWeek(settings.startDate, todayISO());
+  const phases = program.def.phases;
+  const weeks = Array.from({ length: program.weeks }, (_, i) => program.weekMeta(i + 1)!);
+  const n = program.codes.length;
+  const hasMat = program.def.schedule.some((d) => d.plan.startsWith("Mat"));
+  const lead = `${numberWord(n)} strength day${n === 1 ? "" : "s"}${program.hasConditioning ? ", one conditioning block" : ""}${hasMat ? " and your own mat work" : ""}. Every week, mapped out.`;
 
   return (
     <div className="space-y-8">
       <PageHeader
         title="Program"
-        badge="8 weeks"
-        lead="Three strength days, one conditioning block and your own mat work. Every week, mapped out."
+        badge={`${program.weeks} weeks`}
+        lead={lead}
         right={
           <Link href="/guide" className="btn btn-primary">
             Rules & guide <Arrow />
@@ -28,15 +34,16 @@ export default async function ProgramPage() {
 
       {/* Mesocycle jump pills */}
       <div className="flex flex-wrap gap-2 animate-slide-up" style={{ animationDelay: "80ms" }}>
-        {MESOCYCLES.map((m, i) => (
+        {phases.map((m, i) => (
           <a key={m.name} href={`#meso-${i}`} className="pill">
-            {m.name} <span className="opacity-60 font-semibold">W{m.weeks}</span>
+            {m.name} <span className="opacity-60 font-semibold">W{m.fromWeek === m.toWeek ? m.fromWeek : `${m.fromWeek}–${m.toWeek}`}</span>
           </a>
         ))}
       </div>
 
-      {MESOCYCLES.map((m, mi) => {
-        const weeks = WEEKS.filter((w) => w.meso === m.name);
+      {(phases.length ? phases : [{ name: program.name, fromWeek: 1, toWeek: program.weeks, goal: "", mainLifts: "", weightlifting: "", plyometrics: "", conditioning: "" }]).map((m, mi) => {
+        const phaseWeeks = weeks.filter((w) => w.week >= m.fromWeek && w.week <= m.toWeek);
+        const range = m.fromWeek === m.toWeek ? `${m.fromWeek}` : `${m.fromWeek}–${m.toWeek}`;
         return (
           <section key={m.name} id={`meso-${mi}`} className="space-y-4 scroll-mt-24">
             {/* Enterprise-style band */}
@@ -45,18 +52,18 @@ export default async function ProgramPage() {
                 <Art name={MESO_ART[mi % 3]} className="w-16 md:w-20 hover-wobble" />
                 <div>
                   <p className="text-2xl md:text-3xl font-extrabold tracking-tight leading-none">{m.name}</p>
-                  <p className="text-sm font-semibold mt-1" style={{ color: "var(--muted)" }}>Weeks {m.weeks}</p>
+                  <p className="text-sm font-semibold mt-1" style={{ color: "var(--muted)" }}>Weeks {range}</p>
                 </div>
               </div>
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-                <Feature title="Goal" text={m.goal} />
-                <Feature title="Main lifts" text={m.mainLifts} />
-                <Feature title="Plyometrics" text={m.plyo} />
-                <Feature title="Conditioning" text={m.conditioning} />
+                {m.goal && <Feature title="Goal" text={m.goal} />}
+                {m.mainLifts && <Feature title="Main lifts" text={m.mainLifts} />}
+                {m.plyometrics && <Feature title="Plyometrics" text={m.plyometrics} />}
+                {m.conditioning && <Feature title="Conditioning" text={m.conditioning} />}
               </div>
             </div>
 
-            {weeks.map((w) => {
+            {phaseWeeks.map((w) => {
               const isCurrent = w.week === current;
               return (
                 <details key={w.week} open={isCurrent} className={`card group/week ${isCurrent ? "card-featured" : ""}`}>
@@ -67,21 +74,25 @@ export default async function ProgramPage() {
                         {isCurrent && <span className="badge-yellow">This week</span>}
                       </p>
                       <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
-                        {prettyDate(weekDayDate(settings.startDate, w.week, 0))} – {prettyDate(weekDayDate(settings.startDate, w.week, 6))} · {w.contacts.total} contacts · {/^no/i.test(w.dropHeight) ? "no drop jumps" : `${w.dropHeight} drops`}
+                        {prettyDate(weekDayDate(settings.startDate, w.week, 0))} – {prettyDate(weekDayDate(settings.startDate, w.week, 6))}
+                        {program.hasContacts ? ` · ${w.contacts.total} contacts` : ""}
+                        {w.note ? ` · ${w.note}` : ""}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <DayDots week={w.week} sessions={sessions} />
+                      <DayDots program={program} week={w.week} sessions={sessions} />
                       <span className="w-8 h-8 rounded-full border-2 flex items-center justify-center transition-transform group-open/week:rotate-180" style={{ borderColor: "var(--ink)" }}>
                         <Chevron />
                       </span>
                     </div>
                   </summary>
                   <div className="px-3 pb-3 md:px-4 md:pb-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                    {(["A", "B", "C"] as StrengthDay[]).map((d) => (
-                      <TierCard key={d} week={w.week} day={d} contacts={w.contacts[d]} session={sessions.find((s) => s.kind === "strength" && s.week === w.week && s.day === d)} oneRms={settings.oneRms} />
+                    {program.codes.filter((d) => program.dayExercises(w.week, d).length).map((d) => (
+                      <TierCard key={d} program={program} week={w.week} day={d} contacts={w.contacts[d]} session={sessions.find((s) => s.kind === "strength" && s.week === w.week && s.day === d)} oneRms={settings.oneRms} />
                     ))}
-                    <CondTier week={w.week} done={sessions.some((s) => s.kind === "conditioning" && s.week === w.week && s.day === "main")} mats={sessions.filter((s) => s.kind === "mat" && s.week === w.week).length} />
+                    {program.hasConditioning && (
+                      <CondTier program={program} week={w.week} done={sessions.some((s) => s.kind === "conditioning" && s.week === w.week && s.day === "main")} mats={sessions.filter((s) => s.kind === "mat" && s.week === w.week).length} />
+                    )}
                   </div>
                 </details>
               );
@@ -104,6 +115,9 @@ export default async function ProgramPage() {
           <a href="/api/program/export?blank=1" download className="btn btn-outline">
             Blank template
           </a>
+          <Link href="/programs" className="btn btn-outline">
+            Import a program <Arrow />
+          </Link>
         </div>
       </section>
     </div>
@@ -119,10 +133,10 @@ function Feature({ title, text }: { title: string; text: string }) {
   );
 }
 
-function DayDots({ week, sessions }: { week: number; sessions: Session[] }) {
+function DayDots({ program, week, sessions }: { program: ProgramModel; week: number; sessions: Session[] }) {
   return (
     <div className="hidden sm:flex gap-1">
-      {(["A", "B", "C"] as StrengthDay[]).map((d) => {
+      {program.codes.filter((d) => program.dayExercises(week, d).length).map((d) => {
         const s = sessions.find((x) => x.kind === "strength" && x.week === week && x.day === d);
         const done = s?.status === "completed";
         return (
@@ -146,36 +160,41 @@ function DayDots({ week, sessions }: { week: number; sessions: Session[] }) {
 }
 
 function TierCard({
+  program,
   week,
   day,
   contacts,
   session,
   oneRms,
 }: {
+  program: ProgramModel;
   week: number;
-  day: StrengthDay;
+  day: string;
   contacts: number;
   session?: Session;
   oneRms: Parameters<typeof targetLoad>[1];
 }) {
-  const main = getDayExercises(week, day).filter(isMainLift);
+  const main = program.dayExercises(week, day).filter(isMainLift);
+  const info = program.session(day);
   const done = session?.status === "completed";
   return (
     <div className="rounded-2xl border p-4 flex flex-col bg-white transition-transform hover:-translate-y-1 duration-300" style={{ borderColor: "var(--border)" }}>
       <div className="flex items-center gap-2">
-        <Art name={DAY_STYLE[day].art} className="w-8 h-8 object-contain" />
-        <p className="text-2xl font-extrabold tracking-tight">Day {day}</p>
+        <Art name={sessionStyle(day, program.codes.indexOf(day)).art} className="w-8 h-8 object-contain" />
+        <p className="text-2xl font-extrabold tracking-tight">{info?.name ?? `Day ${day}`}</p>
         {done && <span className="ml-auto badge-new" style={{ background: "var(--ink)" }}>Done</span>}
         {!done && session && <span className="ml-auto badge-yellow">In progress</span>}
       </div>
-      <p className="text-sm mt-2 leading-snug min-h-[4.2em]" style={{ color: "var(--muted)" }}>{DAY_INFO[day].focus}</p>
-      <p className="mt-3">
-        <span className="text-3xl font-extrabold tabular-nums">{contacts}</span>
-        <span className="text-xs font-bold"> contacts</span>
-      </p>
-      <p className="text-xs mb-3" style={{ color: "var(--muted)" }}>{DAY_INFO[day].weekday} · 60–70 min</p>
+      <p className="text-sm mt-2 leading-snug min-h-[4.2em]" style={{ color: "var(--muted)" }}>{info?.focus}</p>
+      {program.hasContacts && (
+        <p className="mt-3">
+          <span className="text-3xl font-extrabold tabular-nums">{contacts}</span>
+          <span className="text-xs font-bold"> contacts</span>
+        </p>
+      )}
+      <p className="text-xs mb-3" style={{ color: "var(--muted)" }}>{[info?.weekday, info?.duration].filter(Boolean).join(" · ")}</p>
       <Link href={`/session/${week}/${day}`} className={`btn btn-sm w-full ${done ? "btn-outline" : "btn-primary"}`}>
-        {done ? "View session" : session ? "Continue" : `Open Day ${day}`}
+        {done ? "View session" : session ? "Continue" : `Open ${info?.name ?? `Day ${day}`}`}
       </Link>
       <p className="text-xs font-extrabold mt-4 mb-2">Main lifts:</p>
       <ul className="space-y-1.5">
@@ -196,8 +215,8 @@ function TierCard({
   );
 }
 
-function CondTier({ week, done, mats }: { week: number; done: boolean; mats: number }) {
-  const c = getConditioningWeek(week);
+function CondTier({ program, week, done, mats }: { program: ProgramModel; week: number; done: boolean; mats: number }) {
+  const c = program.conditioningWeek(week);
   return (
     <div className="rounded-2xl p-4 flex flex-col relative overflow-hidden" style={{ background: "var(--yellow-soft)" }}>
       <div className="flex items-center gap-2">

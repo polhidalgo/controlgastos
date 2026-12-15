@@ -1,7 +1,7 @@
 // Week-over-week references for the weekly review: per-exercise history with a like-for-like comparison,
 // CMJ against baseline and last week, and the athlete's exercise notes. Pure functions over loaded rows.
-import { e1rm, exerciseByKey, fmtKg, repCount, type LoggedSet } from "./metrics";
-import { getWeekMeta, type Exercise } from "./program";
+import { e1rm, fmtKg, repCount, type LoggedSet } from "./metrics";
+import type { Exercise, ProgramModel } from "./program-model";
 import { prettyDate } from "./dates";
 
 const DAY_ORDER: Record<string, number> = { A: 0, B: 1, C: 2 };
@@ -65,7 +65,7 @@ export function bestE1rm(sets: LoggedSet[], bodyweight = 0): number | null {
 }
 
 /** Done strength sets grouped by exercise name (the same exercise keeps its name across weeks), oldest first. */
-export function indexOccurrences(sets: SetRowLite[]): Map<string, Occurrence[]> {
+export function indexOccurrences(sets: SetRowLite[], program: ProgramModel): Map<string, Occurrence[]> {
   const byKey = new Map<string, Occurrence>();
   for (const s of sets) {
     if (!s.done || !s.day) continue;
@@ -73,7 +73,7 @@ export function indexOccurrences(sets: SetRowLite[]): Map<string, Occurrence[]> 
     let o = byKey.get(k);
     if (!o) {
       const bodyweight = BODYWEIGHT_LOADED.test(s.exerciseName) ? (s.bodyweight ?? 0) : 0;
-      o = { sessionId: s.sessionId, week: s.week, day: s.day, date: s.date, plan: exerciseByKey(s.exerciseKey), sets: [], top: null, bestE1rm: null, bodyweight };
+      o = { sessionId: s.sessionId, week: s.week, day: s.day, date: s.date, plan: program.exerciseByKey(s.exerciseKey), sets: [], top: null, bestE1rm: null, bodyweight };
       byKey.set(k, o);
     }
     o.sets.push(s);
@@ -99,7 +99,8 @@ export function exerciseContext(
   occurrences: Map<string, Occurrence[]>,
   notes: NoteRow[],
   /** Exercise really done in a slot (⇄ Swap), defaults to the plan. History follows the real exercise. */
-  nameOf: (sessionId: string, exerciseKey: string) => string = (_s, k) => exerciseByKey(k)?.name ?? k,
+  nameOf: (sessionId: string, exerciseKey: string) => string,
+  program: ProgramModel,
 ): string[] {
   const out: string[] = [];
   const noteHere = notes.find((n) => n.sessionId === session.id && n.exerciseKey === ex.key);
@@ -116,7 +117,7 @@ export function exerciseContext(
         .map((o) => `${tag(o)} ${o.top ? `top ${setText(o.top)}` : `${o.sets.length} sets`}${o.bestE1rm ? ` (e1RM ${o.bestE1rm}${o.bodyweight ? ` incl. ${fmtKg(o.bodyweight)} kg BW` : ""})` : ""}${o.plan && planText(o.plan) !== planText(ex) ? ` [plan ${planText(o.plan)}]` : ""}`)
         .join(" · ")}`,
     );
-    if (cur) out.push(`  vs ${tag(earlier[earlier.length - 1])}: ${compare(cur, earlier[earlier.length - 1], earlier)}`);
+    if (cur) out.push(`  vs ${tag(earlier[earlier.length - 1])}: ${compare(cur, earlier[earlier.length - 1], earlier, program)}`);
   }
 
   const pastNotes = notes
@@ -126,7 +127,7 @@ export function exerciseContext(
   return out;
 }
 
-export function compare(cur: Occurrence, prev: Occurrence, earlier: Occurrence[]): string {
+export function compare(cur: Occurrence, prev: Occurrence, earlier: Occurrence[], program: ProgramModel): string {
   const parts: string[] = [];
   if (cur.bestE1rm != null && prev.bestE1rm != null) {
     const pct = ((cur.bestE1rm - prev.bestE1rm) / prev.bestE1rm) * 100;
@@ -142,8 +143,8 @@ export function compare(cur: Occurrence, prev: Occurrence, earlier: Occurrence[]
   const bests = earlier.map((o) => o.bestE1rm ?? 0);
   if (cur.bestE1rm != null && cur.bestE1rm > Math.max(0, ...bests)) parts.push("best e1RM so far");
 
-  const pm = getWeekMeta(prev.week)?.meso;
-  const cm = getWeekMeta(cur.week)?.meso;
+  const pm = program.weekMeta(prev.week)?.meso;
+  const cm = program.weekMeta(cur.week)?.meso;
   const pp = planText(prev.plan);
   const cp = planText(cur.plan);
   if (pm && cm && pm !== cm) parts.push(`new mesocycle (${pm} → ${cm}): compare e1RM, not raw load`);

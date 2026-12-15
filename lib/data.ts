@@ -1,7 +1,7 @@
 import "server-only";
 import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { exerciseNotes, sessions, setLogs, settings, weeklyReviews, type Session, type SetLog } from "@/db/schema";
+import { exerciseNotes, exerciseSwaps, sessions, setLogs, settings, weeklyReviews, type Session, type SetLog } from "@/db/schema";
 import type { OneRmKey } from "./program";
 import { computeOneRms, ONE_RM_EXERCISES, ONE_RM_KEYS, type OneRmInfo, type OneRmSetRow } from "./one-rm";
 
@@ -104,11 +104,30 @@ export async function getPlannedSession(kind: "strength" | "conditioning", week:
 }
 
 export async function getSessionLogs(sessionId: string) {
-  const [sets, notes] = await Promise.all([
+  const [sets, notes, swaps] = await Promise.all([
     db.select().from(setLogs).where(eq(setLogs.sessionId, sessionId)),
     db.select().from(exerciseNotes).where(eq(exerciseNotes.sessionId, sessionId)),
+    db.select().from(exerciseSwaps).where(eq(exerciseSwaps.sessionId, sessionId)),
   ]);
-  return { sets, notes };
+  return { sets, notes, swaps };
+}
+
+export type SwapRecord = { sessionId: string; exerciseKey: string; exerciseName: string; week: number; day: string | null; date: string };
+
+/** Every ⇄ Swap with its session's week/day/date, newest first (suggestions in the logger, the weekly review). */
+export async function getAllSwaps(): Promise<SwapRecord[]> {
+  return db
+    .select({
+      sessionId: exerciseSwaps.sessionId,
+      exerciseKey: exerciseSwaps.exerciseKey,
+      exerciseName: exerciseSwaps.exerciseName,
+      week: sessions.week,
+      day: sessions.day,
+      date: sessions.date,
+    })
+    .from(exerciseSwaps)
+    .innerJoin(sessions, eq(exerciseSwaps.sessionId, sessions.id))
+    .orderBy(desc(sessions.date), desc(exerciseSwaps.updatedAt));
 }
 
 export type LastPerformance = {
@@ -118,10 +137,14 @@ export type LastPerformance = {
   sets: { weightKg: number | null; reps: string | null; rpe: number | null }[];
 };
 
-/** Most recent logged sets of each exercise name, from sessions other than `excludeSessionId`. */
-export async function getLastPerformance(names: string[], excludeSessionId?: string): Promise<Record<string, LastPerformance>> {
-  if (names.length === 0) return {};
-  const where = [inArray(setLogs.exerciseName, names), eq(setLogs.done, true)];
+/**
+ * Most recent logged sets of each exercise name, from sessions other than `excludeSessionId`.
+ * `"all"` returns every name ever logged (the logger needs them for exercises swapped in on the phone).
+ */
+export async function getLastPerformance(names: string[] | "all", excludeSessionId?: string): Promise<Record<string, LastPerformance>> {
+  if (names !== "all" && names.length === 0) return {};
+  const where = [eq(setLogs.done, true)];
+  if (names !== "all") where.push(inArray(setLogs.exerciseName, names));
   if (excludeSessionId) where.push(ne(setLogs.sessionId, excludeSessionId));
   const rows = await db
     .select({ log: setLogs, date: sessions.date, week: sessions.week, day: sessions.day })

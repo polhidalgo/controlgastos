@@ -76,6 +76,13 @@ export function tracksLoad(ex: Exercise): boolean {
   return ex.block !== WARMUP_BLOCK && !JUMP_BLOCKS.has(ex.block);
 }
 
+/** Each program exercise once (first time it appears): what the ⇄ Swap sheet offers. */
+export function exerciseCatalog(): { name: string; block: string; video: string | null }[] {
+  const seen = new Map<string, { name: string; block: string; video: string | null }>();
+  for (const e of EXERCISES) if (e.block !== WARMUP_BLOCK && !seen.has(e.name)) seen.set(e.name, { name: e.name, block: e.block, video: e.video });
+  return [...seen.values()];
+}
+
 export function isMainLift(ex: Exercise): boolean {
   return MAIN_BLOCKS.has(ex.block) || ex.block === "Weightlifting";
 }

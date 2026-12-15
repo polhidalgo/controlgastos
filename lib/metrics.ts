@@ -2,6 +2,12 @@ import { EXERCISES, type Exercise } from "./program";
 
 const BY_KEY = new Map(EXERCISES.map((e) => [e.key, e]));
 export const exerciseByKey = (key: string): Exercise | undefined => BY_KEY.get(key);
+const BY_NAME = new Map(EXERCISES.map((e) => [e.name, e]));
+/** The program exercise a logged set really was: its slot, or the program exercise it was swapped for. */
+export const exerciseOfSet = (s: { exerciseKey: string; exerciseName: string }): Exercise | undefined => {
+  const slot = BY_KEY.get(s.exerciseKey);
+  return slot && slot.name === s.exerciseName ? slot : BY_NAME.get(s.exerciseName);
+};
 
 /** Leading rep count of a logged reps string: "6" → 6, "5/side" → 10, "8–10" → 8, "30 s" → null. */
 export function repCount(reps: string | null | undefined): number | null {
@@ -40,7 +46,7 @@ export function tonnage(sets: LoggedSet[]): number {
 /** Ground contacts from done sets of jump exercises (falls back to the planned reps). */
 export function contactsDone(sets: LoggedSet[]): number {
   return sets.reduce((sum, s) => {
-    const ex = exerciseByKey(s.exerciseKey);
+    const ex = exerciseOfSet(s); // a swapped jump counts as what was really done (unknown names: no contacts)
     if (!s.done || !ex || ex.contactsPerSet === 0) return sum;
     return sum + (repCount(s.reps) ?? ex.contactsPerSet);
   }, 0);

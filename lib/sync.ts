@@ -1,5 +1,6 @@
 import "server-only";
-import { completeSession, saveExerciseNote, saveSet, startStrengthSession, updateSessionMeta } from "./actions";
+import { completeSession, saveExerciseNote, saveSet, saveSwap, startStrengthSession, updateSessionMeta } from "./actions";
+import { exerciseByKey } from "./metrics";
 import type { Op } from "./offline-queue";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,6 +33,11 @@ function valid(raw: unknown): raw is Op & { key: string } {
     }
     case "note":
       return typeof o.exerciseKey === "string" && typeof o.note === "string" && o.note.length <= 2000;
+    case "swap":
+      return (
+        typeof o.exerciseKey === "string" && !!exerciseByKey(o.exerciseKey) &&
+        (o.exerciseName === null || (typeof o.exerciseName === "string" && o.exerciseName.trim().length >= 1 && o.exerciseName.length <= 80))
+      );
     case "finish":
       return num(o.sessionRpe) !== undefined && num(o.durationMin) !== undefined && str(o.notes) !== undefined && !Number.isNaN(Date.parse(String(o.completedAt)));
     default:
@@ -72,6 +78,9 @@ export async function applyOps(ops: unknown[]) {
           break;
         case "note":
           await saveExerciseNote(sessionId, op.exerciseKey, op.note);
+          break;
+        case "swap":
+          await saveSwap(sessionId, op.exerciseKey, op.exerciseName);
           break;
         case "finish":
           await completeSession(sessionId, { sessionRpe: op.sessionRpe, durationMin: op.durationMin, notes: op.notes, completedAt: op.completedAt });

@@ -5,7 +5,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { db } from "@/db";
-import { exerciseNotes, sessions, setLogs, settings } from "@/db/schema";
+import { exerciseNotes, exerciseSwaps, sessions, setLogs, settings } from "@/db/schema";
+import { exerciseByKey } from "./metrics";
 import { programWeek, todayISO } from "./dates";
 import { AUTH_COOKIE, authToken, safeNext } from "./auth";
 import { generateWeeklyReview } from "./review";
@@ -94,8 +95,30 @@ export async function saveSet(input: {
   };
   await db
     .insert(setLogs)
-    .values({ sessionId: input.sessionId, exerciseKey: input.exerciseKey, exerciseName: input.exerciseName, setNumber: input.setNumber, ...values })
-    .onConflictDoUpdate({ target: [setLogs.sessionId, setLogs.exerciseKey, setLogs.setNumber], set: values });
+    .values({ sessionId: input.sessionId, exerciseKey: input.exerciseKey, setNumber: input.setNumber, ...values, exerciseName: input.exerciseName })
+    // The phone always sends the exercise really done (after a ⇄ Swap), so the name follows the latest save.
+    .onConflictDoUpdate({ target: [setLogs.sessionId, setLogs.exerciseKey, setLogs.setNumber], set: { ...values, exerciseName: input.exerciseName } });
+}
+
+/**
+ * ⇄ Swap: record what was really done in a planned slot (null, or the planned name, undoes it) and rename the
+ * slot's sets, so history, 1RMs, charts and the review follow the real exercise.
+ */
+export async function saveSwap(sessionId: string, exerciseKey: string, exerciseName: string | null) {
+  const planned = exerciseByKey(exerciseKey)?.name;
+  if (!planned) return;
+  const real = exerciseName?.trim().replace(/\s+/g, " ") || null;
+  const slot = and(eq(setLogs.sessionId, sessionId), eq(setLogs.exerciseKey, exerciseKey));
+  if (!real || real === planned) {
+    await db.delete(exerciseSwaps).where(and(eq(exerciseSwaps.sessionId, sessionId), eq(exerciseSwaps.exerciseKey, exerciseKey)));
+    await db.update(setLogs).set({ exerciseName: planned }).where(slot);
+    return;
+  }
+  await db
+    .insert(exerciseSwaps)
+    .values({ sessionId, exerciseKey, exerciseName: real, updatedAt: new Date() })
+    .onConflictDoUpdate({ target: [exerciseSwaps.sessionId, exerciseSwaps.exerciseKey], set: { exerciseName: real, updatedAt: new Date() } });
+  await db.update(setLogs).set({ exerciseName: real }).where(slot);
 }
 
 export async function saveExerciseNote(sessionId: string, exerciseKey: string, note: string) {

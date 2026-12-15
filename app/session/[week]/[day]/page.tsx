@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
-import { getLastPerformance, getPlannedSession, getSessionLogs, getSettings } from "@/lib/data";
-import { DAY_INFO, getDayExercises, getWeekMeta, plannedContacts, targetLoad, TOTAL_WEEKS, type StrengthDay } from "@/lib/program";
+import { getAllSwaps, getLastPerformance, getPlannedSession, getSessionLogs, getSettings } from "@/lib/data";
+import { DAY_INFO, exerciseCatalog, getDayExercises, getWeekMeta, plannedContacts, targetLoad, TOTAL_WEEKS, type StrengthDay } from "@/lib/program";
+import { exerciseByKey } from "@/lib/metrics";
 import { cleanNum } from "@/lib/metrics";
 import SessionLogger, { type SetState } from "./SessionLogger";
 import Segmented from "@/app/components/Segmented";
@@ -17,11 +18,16 @@ export default async function SessionPage({ params }: { params: Promise<{ week: 
   const session = await getPlannedSession("strength", week, day);
   const exercises = getDayExercises(week, day);
   // 1RMs as they stood before this session, so today's own sets don't shift today's targets.
-  const [settings, logs, lastPerf] = await Promise.all([
+  const [settings, logs, lastPerf, allSwaps] = await Promise.all([
     getSettings({ excludeSessionId: session?.id }),
-    session ? getSessionLogs(session.id) : Promise.resolve({ sets: [], notes: [] }),
-    getLastPerformance([...new Set(exercises.map((e) => e.name))], session?.id),
+    session ? getSessionLogs(session.id) : Promise.resolve({ sets: [], notes: [], swaps: [] }),
+    // Every name ever logged: a slot can be swapped on the phone for any exercise, even offline.
+    getLastPerformance("all", session?.id),
+    getAllSwaps(),
   ]);
+  const swapHistory = allSwaps
+    .filter((x) => x.sessionId !== session?.id)
+    .map((x) => ({ plannedName: exerciseByKey(x.exerciseKey)?.name ?? "", exerciseName: x.exerciseName }));
 
   const sets: Record<string, SetState> = {};
   for (const s of logs.sets) {
@@ -76,6 +82,9 @@ export default async function SessionPage({ params }: { params: Promise<{ week: 
         initialNotes={notes}
         lastPerf={lastPerf}
         oneRms={settings.oneRms}
+        initialSwaps={Object.fromEntries(logs.swaps.map((x) => [x.exerciseKey, x.exerciseName]))}
+        catalog={exerciseCatalog()}
+        swapHistory={swapHistory}
       />
     </div>
   );

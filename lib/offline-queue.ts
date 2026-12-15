@@ -21,6 +21,8 @@ export type Op =
   | { type: "meta"; sessionId: string; patch: MetaPatch }
   | { type: "set"; sessionId: string; set: SetPayload }
   | { type: "note"; sessionId: string; exerciseKey: string; note: string }
+  /** ⇄ Swap: the exercise really done in a planned slot (null = back to the plan). */
+  | { type: "swap"; sessionId: string; exerciseKey: string; exerciseName: string | null }
   | { type: "finish"; sessionId: string; sessionRpe: number | null; durationMin: number | null; notes: string | null; completedAt: string };
 
 export type OpRecord = { key: string; sessionId: string; op: Op; seq: number; synced: boolean; ts: number };
@@ -45,6 +47,8 @@ export function opKey(op: Op): string {
       return `${op.sessionId}|set|${op.set.exerciseKey}|${op.set.setNumber}`;
     case "note":
       return `${op.sessionId}|note|${op.exerciseKey}`;
+    case "swap":
+      return `${op.sessionId}|swap|${op.exerciseKey}`;
     default:
       return `${op.sessionId}|${op.type}`;
   }

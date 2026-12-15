@@ -82,6 +82,18 @@ export const exerciseNotes = pgTable(
   (t) => [primaryKey({ columns: [t.sessionId, t.exerciseKey] })],
 );
 
+/** ⇄ Swap: the exercise really done in a planned slot of a session (its set_logs carry this name too). */
+export const exerciseSwaps = pgTable(
+  "exercise_swaps",
+  {
+    sessionId: uuid("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
+    exerciseKey: text("exercise_key").notNull(),
+    exerciseName: text("exercise_name").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.sessionId, t.exerciseKey] })],
+);
+
 export const weeklyReviews = pgTable("weekly_reviews", {
   week: integer("week").primaryKey(),
   weekStart: date("week_start").notNull(),

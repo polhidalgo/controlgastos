@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import VideoLink from "@/app/components/VideoLink";
 import CmjVideoSheet from "@/app/components/CmjVideoSheet";
+import SwapSheet, { type CatalogEntry } from "@/app/components/SwapSheet";
 import { Art, CheckIcon } from "@/app/components/ui";
 import { deleteSession } from "@/lib/actions";
 import {
@@ -62,6 +63,12 @@ type Props = {
   lastPerf: Record<string, LastPerformance>;
   /** 1RMs in force before this session (so its own sets don't move today's targets). */
   oneRms: Partial<Record<OneRmKey, number | null>>;
+  /** ⇄ Swap: exercise really done per planned slot key in this session. */
+  initialSwaps: Record<string, string>;
+  /** Program exercises to swap to (name, block, video). */
+  catalog: CatalogEntry[];
+  /** Earlier swaps in other sessions, newest first. */
+  swapHistory: { plannedName: string; exerciseName: string }[];
 };
 
 const EMPTY: SetState = { weightKg: "", reps: "", rpe: "", done: false };
@@ -75,8 +82,8 @@ const newId = (): string => {
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 };
 /** Column label for the load: "+kg" on weighted pull-ups, "kg/hand" on Bulgarians, else "kg". */
-const loadUnit = (ex: Exercise) => {
-  const key = oneRmKeyFor(ex.name);
+const loadUnit = (name: string) => {
+  const key = oneRmKeyFor(name);
   return key ? ONE_RM_LIFTS[key].unit : "kg";
 };
 
@@ -101,6 +108,8 @@ export default function SessionLogger(props: Props) {
   const [pending, setPending] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncState | null>(null);
+  const [swaps, setSwaps] = useState<Record<string, string>>(props.initialSwaps);
+  const [swapFor, setSwapFor] = useState<Exercise | null>(null);
 
   // Offline-first: changes go to the phone's queue and sync in the background. On load, re-apply what the
   // phone has for this session (the page may be an older offline copy, or the session started offline).
@@ -134,6 +143,7 @@ export default function SessionLogger(props: Props) {
       let next: SessionInfo = base;
       const setPatch: Record<string, SetState> = {};
       const notePatch: Record<string, string> = {};
+      const swapPatch: Record<string, string | null> = {};
       for (const { op } of recs) {
         if (op.type === "meta") {
           const p = op.patch;
@@ -155,11 +165,22 @@ export default function SessionLogger(props: Props) {
           };
         } else if (op.type === "note") {
           notePatch[op.exerciseKey] = op.note;
+        } else if (op.type === "swap") {
+          swapPatch[op.exerciseKey] = op.exerciseName;
         }
       }
       setSession(next);
       if (Object.keys(setPatch).length) setSets((prev) => ({ ...prev, ...setPatch }));
       if (Object.keys(notePatch).length) setNotes((prev) => ({ ...prev, ...notePatch }));
+      if (Object.keys(swapPatch).length)
+        setSwaps((prev) => {
+          const next = { ...prev };
+          for (const [k, v] of Object.entries(swapPatch)) {
+            if (v) next[k] = v;
+            else delete next[k];
+          }
+          return next;
+        });
     })();
     return () => {
       cancelled = true;
@@ -177,6 +198,32 @@ export default function SessionLogger(props: Props) {
 
   const readiness = session?.readiness ?? null;
   const groups = useMemo(() => groupBySuperset(props.exercises), [props.exercises]);
+
+  // ⇄ Swap: the slot keeps the plan's sets × reps × RPE; everything else follows the exercise really done.
+  const catalogByName = useMemo(() => new Map(props.catalog.map((c) => [c.name, c])), [props.catalog]);
+  const realName = (ex: Exercise) => swaps[ex.key] ?? ex.name;
+  /** The % target only survives a swap to an exercise on the same 1RM (snatch complex → hang power snatch). */
+  const targetFor = (ex: Exercise) => {
+    const t = props.targets[ex.key];
+    const real = swaps[ex.key];
+    if (t == null || !real) return t ?? null;
+    return ex.ref && oneRmKeyFor(real) === ex.ref ? t : null;
+  };
+  const loadsFor = (ex: Exercise) => (swaps[ex.key] ? true : tracksLoad(ex));
+  const videoFor = (ex: Exercise) => (swaps[ex.key] ? catalogByName.get(swaps[ex.key])?.video ?? null : ex.video);
+  const yourSwaps = useMemo(() => [...new Set(props.swapHistory.map((h) => h.exerciseName))], [props.swapHistory]);
+  /** What this planned exercise was swapped for last time (to offer it again). */
+  const lastSwapOf = (ex: Exercise) => props.swapHistory.find((h) => h.plannedName === ex.name)?.exerciseName ?? null;
+  const applySwap = (ex: Exercise, name: string | null) => {
+    const real = name && name !== ex.name ? name : null;
+    setSwaps((prev) => {
+      const next = { ...prev };
+      if (real) next[ex.key] = real;
+      else delete next[ex.key];
+      return next;
+    });
+    if (session) void enqueue({ type: "swap", sessionId: session.id, exerciseKey: ex.key, exerciseName: real });
+  };
 
   /** Fire-and-forget save with a pending counter; the UI never waits for the network. */
   const track = (p: Promise<unknown>) => {
@@ -199,7 +246,7 @@ export default function SessionLogger(props: Props) {
       sessionId: session.id,
       set: {
         exerciseKey: ex.key,
-        exerciseName: ex.name,
+        exerciseName: realName(ex),
         setNumber: n,
         weightKg: toNum(s.weightKg),
         reps: s.reps.trim() || null,
@@ -217,18 +264,18 @@ export default function SessionLogger(props: Props) {
   };
 
   const placeholderWeight = (ex: Exercise, n: number) => {
-    const t = props.targets[ex.key];
+    const t = targetFor(ex);
     if (t) return String(t);
     const prev = sets[`${ex.key}#${n - 1}`]?.weightKg;
     if (prev) return prev;
-    const last = props.lastPerf[ex.name]?.sets;
+    const last = props.lastPerf[realName(ex)]?.sets;
     const w = last?.[Math.min(n - 1, last.length - 1)]?.weightKg;
     return w != null ? String(w) : "";
   };
 
   /** Best 1RM estimate from this exercise's done sets, when it beats the 1RM in force. */
   const newOneRm = (ex: Exercise) => {
-    const key = oneRmKeyFor(ex.name);
+    const key = oneRmKeyFor(realName(ex));
     if (!key) return null;
     const bodyweight = toNum(session?.bodyweight ?? "") ?? props.defaultBodyweight;
     let best: number | null = null;
@@ -248,7 +295,7 @@ export default function SessionLogger(props: Props) {
     const cur = sets[`${ex.key}#${n}`] ?? EMPTY;
     if (cur.done) return update(ex, n, { done: false }, true);
     const patch: Partial<SetState> = { done: true };
-    if (tracksLoad(ex) && !cur.weightKg) patch.weightKg = placeholderWeight(ex, n);
+    if (loadsFor(ex) && !cur.weightKg) patch.weightKg = placeholderWeight(ex, n);
     if (ex.block !== WARMUP_BLOCK && !cur.reps) patch.reps = defaultReps(ex.reps);
     update(ex, n, patch, true);
     const secs = restSeconds(ex.rest);
@@ -315,8 +362,10 @@ export default function SessionLogger(props: Props) {
               <div>
                 {g.items.map((ex, idx) => {
                   const adj = adjustForReadiness(ex, readiness);
-                  const target = props.targets[ex.key];
-                  const last = props.lastPerf[ex.name];
+                  const target = targetFor(ex);
+                  const swapped = swaps[ex.key] ?? null;
+                  const last = props.lastPerf[realName(ex)];
+                  const again = !swapped && session ? lastSwapOf(ex) : null;
                   const isWarmup = ex.block === WARMUP_BLOCK;
                   const n = setCount(ex);
                   return (
@@ -325,8 +374,14 @@ export default function SessionLogger(props: Props) {
                         <div className="min-w-0">
                           <p className="font-bold text-[1.05rem] leading-snug">
                             <span className="inline-flex items-center justify-center min-w-7 h-6 px-1.5 mr-2 rounded-md text-xs font-extrabold align-[2px]" style={{ background: "var(--surface-2)" }}>{ex.order}</span>
-                            {ex.name}
+                            {realName(ex)}
                           </p>
+                          {swapped && (
+                            <p className="text-xs mt-1 font-semibold" style={{ color: "var(--muted)" }}>
+                              <span className="badge-black !text-[11px] !px-2 !py-0.5 mr-1.5">⇄ Swapped</span>
+                              instead of <span className="line-through">{ex.name}</span>
+                            </p>
+                          )}
                           <div className="flex flex-wrap gap-1.5 mt-2">
                             <span className="chip" style={{ background: "var(--ink)", color: "#fff" }}>
                               {adj.sets !== ex.sets ? `${adj.sets} (${ex.setsLabel})` : ex.setsLabel} × {ex.reps}
@@ -341,16 +396,26 @@ export default function SessionLogger(props: Props) {
                             {adj.note && <span className="chip" style={{ color: "var(--amber)", background: "#fdf0d9" }}>{adj.note}</span>}
                           </div>
                         </div>
-                        <VideoLink url={ex.video} />
+                        <VideoLink url={videoFor(ex)} />
                       </div>
-                      {ex.notes && <p className="text-sm" style={{ color: "var(--muted)" }}>{ex.notes}</p>}
+                      {ex.notes && !swapped && <p className="text-sm" style={{ color: "var(--muted)" }}>{ex.notes}</p>}
+                      {again && (
+                        <div className="flex flex-wrap items-center gap-2 text-xs rounded-xl px-3 py-2" style={{ background: "var(--surface-2)" }}>
+                          <span>
+                            Last time you did <b>{again}</b> instead.
+                          </span>
+                          <button type="button" className="pill !py-1 !px-3 text-xs min-h-8" onClick={() => applySwap(ex, again)}>
+                            ⇄ Swap again
+                          </button>
+                        </div>
+                      )}
                       {last && !isWarmup && <LastLine last={last} />}
 
                       {session && !isWarmup && (
                         <div className="space-y-1.5 pt-1">
                           <div className="grid grid-cols-[1.75rem_1fr_1fr_4rem_2.75rem] gap-2 text-[11px] font-bold" style={{ color: "var(--muted)" }}>
                             <span>Set</span>
-                            <span className="text-center">{tracksLoad(ex) ? loadUnit(ex) : ""}</span>
+                            <span className="text-center">{loadsFor(ex) ? loadUnit(realName(ex)) : ""}</span>
                             <span className="text-center">Reps</span>
                             <span className="text-center">RPE</span>
                             <span />
@@ -360,7 +425,7 @@ export default function SessionLogger(props: Props) {
                             return (
                               <div key={setNo} className="grid grid-cols-[1.75rem_1fr_1fr_4rem_2.75rem] gap-2 items-center rounded-2xl transition-colors" style={s.done ? { background: "var(--yellow-soft)" } : undefined}>
                                 <span className="text-sm font-extrabold text-center">{setNo}</span>
-                                {tracksLoad(ex) ? (
+                                {loadsFor(ex) ? (
                                   <input
                                     className="input !py-2 !px-2 text-center"
                                     inputMode="decimal"
@@ -416,6 +481,9 @@ export default function SessionLogger(props: Props) {
                             </button>
                             <button type="button" className="pill !py-1.5 !px-3.5 text-xs min-h-9" data-active={Boolean(notes[ex.key])} onClick={() => setOpenNotes((p) => ({ ...p, [ex.key]: !p[ex.key] }))}>
                               {notes[ex.key] ? "✎ Note" : "+ Note"}
+                            </button>
+                            <button type="button" className="pill !py-1.5 !px-3.5 text-xs min-h-9" data-active={Boolean(swapped)} onClick={() => setSwapFor(ex)}>
+                              ⇄ {swapped ? "Swapped" : "Swap"}
                             </button>
                           </div>
                           {(openNotes[ex.key] || notes[ex.key]) && (
@@ -508,6 +576,20 @@ export default function SessionLogger(props: Props) {
       </aside>
 
       {timer && <RestTimer timer={timer} onClose={() => setTimer(null)} />}
+      {swapFor && (
+        <SwapSheet
+          planned={swapFor.name}
+          plannedBlock={swapFor.block}
+          current={swaps[swapFor.key] ?? null}
+          catalog={props.catalog}
+          yourSwaps={yourSwaps}
+          onClose={() => setSwapFor(null)}
+          onPick={(name) => {
+            applySwap(swapFor, name);
+            setSwapFor(null);
+          }}
+        />
+      )}
       {cmjVideo && session && (
         <CmjVideoSheet
           current={session.cmjCm}

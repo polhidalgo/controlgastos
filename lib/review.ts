@@ -1,8 +1,8 @@
 import "server-only";
 import { db } from "@/db";
 import { weeklyReviews } from "@/db/schema";
-import { getAllExerciseNotes, getAllSessions, getAllSetLogs, getReview, getSettings } from "./data";
-import { fmtOneRm, ONE_RM_KEYS, ONE_RM_LIFTS, sourceText, standardsProgress } from "./one-rm";
+import { getAllExerciseNotes, getAllSessions, getAllSetLogs, getAllSwaps, getReview, getSettings } from "./data";
+import { fmtOneRm, ONE_RM_KEYS, ONE_RM_LIFTS, oneRmKeyFor, sourceText, standardsProgress } from "./one-rm";
 import { DAY_OFFSET, prettyDate, todayISO, weekDayDate, weekStartDate } from "./dates";
 import { completeWithFallback } from "./groq";
 import { hardMinutes } from "./fit-import";
@@ -38,6 +38,7 @@ How to use the history in the data:
 - Call out clear regressions (e1RM down ≥ 3 %, or the same load and reps at a higher RPE) and new bests, and say whether the progression rule was applied ("rule:" lines). When something went down, look for a reason in the notes, the traffic light, the CMJ and the mat load before it.
 - CMJ: compare each reading with the baseline and with last week. One reading per session carries about ±5 % noise, so don't over-read a single drop; act on the FATIGUE FLAG (two readings ≥ 5 % under baseline, or three falling in a row) with the jump rule, and relate it to the mat load in the 48 h before.
 - 1RMs: this week's % targets come from the 1RMs in force when the week started. A 1RM rises on its own when a done set estimates higher and never drops by itself. In "Strength & weightlifting" mention any 1RM raised this week and where he stands on Charles' standards (goals, not requirements; never push loads beyond the plan to chase them).
+- "SWAPPED: planned X → did Y" means he chose a substitute with the ⇄ Swap button (allowed): the slot counts as done for compliance, the logged sets and the history lines ("previous:", "vs W…:") belong to Y, so judge Y against Y and never against X's history or % target. Mention the swap and, for next week, keep or drop it as fits the plan.
 - Notes ("note:", "earlier notes:", session notes) are the athlete's own words and are true. They can record a substitution (then the logged sets belong to the substitute exercise — compare accordingly), loads he didn't type into the sets (e.g. "2x30kg DB"), pain, technique or equipment. Use them in the analysis, flag issues that repeat across weeks, and answer each note of this week.
 
 Write a detailed weekly analysis in English, in Markdown, using exactly these sections:
@@ -100,14 +101,18 @@ function hrDetail(s: { source: string | null; hrZones: number[] | null; trimp: n
 /** Builds the compact text the agent reads for one program week. */
 export async function buildWeekSummary(week: number): Promise<string> {
   // 1RMs in force when the week started (they set this week's % targets) and at its end.
-  const [settings, endOfWeek, allSessions, allSets, allNotes, prevReview] = await Promise.all([
+  const [settings, endOfWeek, allSessions, allSets, allNotes, prevReview, allSwaps] = await Promise.all([
     getSettings({ beforeWeek: week }),
     getSettings({ untilWeek: week }),
     getAllSessions(),
     getAllSetLogs(),
     getAllExerciseNotes(),
     week > 1 ? getReview(week - 1) : Promise.resolve(undefined),
+    getAllSwaps(),
   ]);
+  // ⇄ Swap: what was really done in each planned slot.
+  const swapOf = new Map(allSwaps.map((x) => [`${x.sessionId}|${x.exerciseKey}`, x.exerciseName]));
+  const nameOf = (sessionId: string, key: string) => swapOf.get(`${sessionId}|${key}`) ?? exerciseByKey(key)?.name ?? key;
   // Only what happened up to the end of this week (a re-run of an old week mustn't see the future).
   const bodyweightOf = new Map(allSessions.map((x) => [x.id, x.bodyweight != null ? Number(x.bodyweight) : settings.bodyweight]));
   const pastSets = allSets
@@ -171,11 +176,18 @@ export async function buildWeekSummary(week: number): Promise<string> {
     lines.push(`- Warm-up: ${warmupDone}/${warmup.length} items done`);
     for (const ex of plan.filter((e) => e.block !== WARMUP_BLOCK)) {
       const exSets = sets.filter((s) => s.exerciseKey === ex.key && s.done);
-      const target = targetLoad(ex, settings.oneRms);
+      const real = nameOf(session.id, ex.key);
+      const swapped = real !== ex.name;
+      // A swap keeps the slot's sets × reps × RPE; the % target only applies to an exercise on the same 1RM.
+      const target = !swapped || (ex.ref && oneRmKeyFor(real) === ex.ref) ? targetLoad(ex, settings.oneRms) : null;
       const prescription = `${ex.setsLabel}×${ex.reps} @ ${ex.intensity}${target ? `, target ${target} kg` : ""}`;
       const done = exSets.length ? `done ${exSets.length}/${ex.sets}: ${formatSets(exSets)}` : "not logged";
-      lines.push(`- [${ex.block}] ${ex.name} — plan ${prescription} | ${done}`);
-      if (tracksLoad(ex)) lines.push(...exerciseContext(ex, session, occurrences, notes));
+      lines.push(
+        swapped
+          ? `- [${ex.block}] SWAPPED: planned ${ex.name} → did ${real} — plan ${prescription} | ${done}`
+          : `- [${ex.block}] ${ex.name} — plan ${prescription} | ${done}`,
+      );
+      if (tracksLoad(ex) || swapped) lines.push(...exerciseContext(ex, session, occurrences, notes, nameOf));
       else {
         const note = notes.find((n) => n.sessionId === session.id && n.exerciseKey === ex.key);
         if (note) lines.push(`  note: "${note.note}"`);
@@ -240,7 +252,10 @@ export async function buildWeekSummary(week: number): Promise<string> {
     for (const day of ["A", "B", "C"] as StrengthDay[]) {
       for (const ex of getDayExercises(week + 1, day).filter(isMainLift)) {
         const target = targetLoad(ex, endOfWeek.oneRms);
-        lines.push(`- Day ${day}: ${ex.name} ${ex.setsLabel}×${ex.reps} @ ${ex.intensity}${target ? ` (≈${target} kg)` : ""}`);
+        const swappedThisWeek = allSwaps.find((x) => x.week === week && exerciseByKey(x.exerciseKey)?.name === ex.name);
+        lines.push(
+          `- Day ${day}: ${ex.name} ${ex.setsLabel}×${ex.reps} @ ${ex.intensity}${target ? ` (≈${target} kg)` : ""}${swappedThisWeek ? ` (this week he swapped it for ${swappedThisWeek.exerciseName})` : ""}`,
+        );
       }
     }
   }
@@ -249,7 +264,11 @@ export async function buildWeekSummary(week: number): Promise<string> {
   const weekNotes = [
     ...notes
       .filter((n) => n.week === week)
-      .map((n) => `Day ${n.day} · ${exerciseByKey(n.exerciseKey)?.name ?? n.exerciseKey}: "${n.note}"`),
+      .map((n) => {
+        const planned = exerciseByKey(n.exerciseKey)?.name ?? n.exerciseKey;
+        const real = nameOf(n.sessionId, n.exerciseKey);
+        return `Day ${n.day} · ${real}${real !== planned ? ` (swapped for planned ${planned})` : ""}: "${n.note}"`;
+      }),
     ...weekSessions
       .filter((x) => x.notes)
       .map((x) => `${x.kind === "strength" ? `Day ${x.day}` : x.kind === "mat" ? `Mat ${prettyDate(x.date)}` : `Conditioning ${x.day}`} session: "${x.notes}"`),

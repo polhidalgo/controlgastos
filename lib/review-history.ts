@@ -98,12 +98,15 @@ export function exerciseContext(
   session: { id: string; date: string; day: string | null },
   occurrences: Map<string, Occurrence[]>,
   notes: NoteRow[],
+  /** Exercise really done in a slot (⇄ Swap), defaults to the plan. History follows the real exercise. */
+  nameOf: (sessionId: string, exerciseKey: string) => string = (_s, k) => exerciseByKey(k)?.name ?? k,
 ): string[] {
   const out: string[] = [];
   const noteHere = notes.find((n) => n.sessionId === session.id && n.exerciseKey === ex.key);
   if (noteHere) out.push(`  note: "${noteHere.note}"`);
 
-  const list = occurrences.get(ex.name) ?? [];
+  const real = nameOf(session.id, ex.key);
+  const list = occurrences.get(real) ?? [];
   const cur = list.find((o) => o.sessionId === session.id);
   const earlier = list.filter((o) => o.sessionId !== session.id && order(o) < order(session));
   if (earlier.length) {
@@ -117,7 +120,7 @@ export function exerciseContext(
   }
 
   const pastNotes = notes
-    .filter((n) => n.sessionId !== session.id && exerciseByKey(n.exerciseKey)?.name === ex.name && order(n) < order(session))
+    .filter((n) => n.sessionId !== session.id && nameOf(n.sessionId, n.exerciseKey) === real && order(n) < order(session))
     .slice(-2);
   if (pastNotes.length) out.push(`  earlier notes: ${pastNotes.map((n) => `${tag(n)} "${n.note}"`).join(" · ")}`);
   return out;

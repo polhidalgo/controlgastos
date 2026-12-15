@@ -31,6 +31,10 @@ export async function startStrengthSession(input: {
   readiness: Readiness;
   cmjCm?: number | null;
   bodyweight?: number | null;
+  /** Offline start: the phone picks the id, the date and the start time. */
+  id?: string;
+  date?: string;
+  startedAt?: string;
 }): Promise<string> {
   const values = {
     readiness: input.readiness,
@@ -39,7 +43,15 @@ export async function startStrengthSession(input: {
   };
   const [row] = await db
     .insert(sessions)
-    .values({ kind: "strength", week: input.week, day: input.day, date: todayISO(), ...values })
+    .values({
+      ...(input.id ? { id: input.id } : {}),
+      ...(input.startedAt ? { createdAt: new Date(input.startedAt) } : {}),
+      kind: "strength",
+      week: input.week,
+      day: input.day,
+      date: input.date ?? todayISO(),
+      ...values,
+    })
     .onConflictDoUpdate({
       target: [sessions.kind, sessions.week, sessions.day],
       targetWhere: sql`kind IN ('strength', 'conditioning')`,
@@ -96,12 +108,15 @@ export async function saveExerciseNote(sessionId: string, exerciseKey: string, n
     .onConflictDoUpdate({ target: [exerciseNotes.sessionId, exerciseNotes.exerciseKey], set: { note: text } });
 }
 
-export async function completeSession(sessionId: string, input: { sessionRpe: number | null; durationMin: number | null; notes: string | null }) {
+export async function completeSession(
+  sessionId: string,
+  input: { sessionRpe: number | null; durationMin: number | null; notes: string | null; completedAt?: string },
+) {
   await db
     .update(sessions)
     .set({
       status: "completed",
-      completedAt: new Date(),
+      completedAt: input.completedAt ? new Date(input.completedAt) : new Date(),
       sessionRpe: input.sessionRpe == null ? null : String(input.sessionRpe),
       durationMin: input.durationMin,
       notes: input.notes?.trim() || null,

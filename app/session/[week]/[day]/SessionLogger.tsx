@@ -5,14 +5,21 @@ import { useRouter } from "next/navigation";
 import VideoLink from "@/app/components/VideoLink";
 import CmjVideoSheet from "@/app/components/CmjVideoSheet";
 import { Art, CheckIcon } from "@/app/components/ui";
+import { deleteSession } from "@/lib/actions";
 import {
-  completeSession,
-  deleteSession,
-  saveExerciseNote,
-  saveSet,
-  startStrengthSession,
-  updateSessionMeta,
-} from "@/lib/actions";
+  enqueue,
+  flush,
+  forgetSession,
+  isLocalOnly,
+  localStart,
+  onIdMap,
+  recordsFor,
+  startAutoSync,
+  subscribe,
+  type MetaPatch,
+  type SyncState,
+} from "@/lib/offline-queue";
+import { todayISO } from "@/lib/dates";
 import type { LastPerformance } from "@/lib/data";
 import {
   adjustForReadiness,
@@ -54,6 +61,15 @@ type Props = {
 };
 
 const EMPTY: SetState = { weightKg: "", reps: "", rpe: "", done: false };
+/** UUID v4 made on the phone (randomUUID needs iOS 15.4+; fall back to getRandomValues). */
+const newId = (): string => {
+  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
+  const b = crypto.getRandomValues(new Uint8Array(16));
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
+};
 const toNum = (v: string) => {
   if (v.trim() === "") return null;
   const n = Number(v.replace(",", "."));
@@ -74,6 +90,78 @@ export default function SessionLogger(props: Props) {
   const [openNotes, setOpenNotes] = useState<Record<string, boolean>>({});
   const [pending, setPending] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [sync, setSync] = useState<SyncState | null>(null);
+
+  // Offline-first: changes go to the phone's queue and sync in the background. On load, re-apply what the
+  // phone has for this session (the page may be an older offline copy, or the session started offline).
+  useEffect(() => {
+    startAutoSync();
+    const unsubscribe = subscribe(setSync);
+    const offMap = onIdMap((map) => setSession((cur) => (cur && map[cur.id] ? { ...cur, id: map[cur.id] } : cur)));
+    let cancelled = false;
+    void (async () => {
+      let base = props.session;
+      if (!base) {
+        const start = await localStart(props.week, props.day);
+        if (start && start.op.type === "start") {
+          const o = start.op;
+          base = {
+            id: o.sessionId,
+            status: "in_progress",
+            readiness: o.readiness,
+            cmjCm: o.cmjCm != null ? String(o.cmjCm) : null,
+            bodyweight: o.bodyweight != null ? String(o.bodyweight) : null,
+            sessionRpe: null,
+            durationMin: null,
+            notes: null,
+            createdAt: o.startedAt,
+          };
+        }
+      }
+      if (!base || cancelled) return;
+      const recs = await recordsFor(base.id);
+      if (cancelled) return;
+      let next: SessionInfo = base;
+      const setPatch: Record<string, SetState> = {};
+      const notePatch: Record<string, string> = {};
+      for (const { op } of recs) {
+        if (op.type === "meta") {
+          const p = op.patch;
+          next = {
+            ...next,
+            ...(p.readiness ? { readiness: p.readiness } : {}),
+            ...(p.cmjCm !== undefined ? { cmjCm: p.cmjCm == null ? null : String(p.cmjCm) } : {}),
+            ...(p.bodyweight !== undefined ? { bodyweight: p.bodyweight == null ? null : String(p.bodyweight) } : {}),
+          };
+        } else if (op.type === "finish") {
+          next = { ...next, status: "completed", sessionRpe: op.sessionRpe != null ? String(op.sessionRpe) : null, durationMin: op.durationMin, notes: op.notes };
+        } else if (op.type === "set") {
+          const t = op.set;
+          setPatch[`${t.exerciseKey}#${t.setNumber}`] = {
+            weightKg: t.weightKg != null ? String(t.weightKg) : "",
+            reps: t.reps ?? "",
+            rpe: t.rpe != null ? String(t.rpe) : "",
+            done: t.done,
+          };
+        } else if (op.type === "note") {
+          notePatch[op.exerciseKey] = op.note;
+        }
+      }
+      setSession(next);
+      if (Object.keys(setPatch).length) setSets((prev) => ({ ...prev, ...setPatch }));
+      if (Object.keys(notePatch).length) setNotes((prev) => ({ ...prev, ...notePatch }));
+    })();
+    return () => {
+      cancelled = true;
+      unsubscribe();
+      offMap();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const saveMeta = (patch: MetaPatch) => {
+    if (session) void enqueue({ type: "meta", sessionId: session.id, patch });
+  };
   const [timer, setTimer] = useState<{ endsAt: number; total: number } | null>(null);
   const [cmjVideo, setCmjVideo] = useState(false);
 
@@ -96,9 +184,10 @@ export default function SessionLogger(props: Props) {
 
   const persist = (ex: Exercise, n: number, s: SetState) => {
     if (!session) return;
-    track(
-      saveSet({
-        sessionId: session.id,
+    void enqueue({
+      type: "set",
+      sessionId: session.id,
+      set: {
         exerciseKey: ex.key,
         exerciseName: ex.name,
         setNumber: n,
@@ -106,8 +195,8 @@ export default function SessionLogger(props: Props) {
         reps: s.reps.trim() || null,
         rpe: toNum(s.rpe),
         done: s.done,
-      }),
-    );
+      },
+    });
   };
 
   const update = (ex: Exercise, n: number, patch: Partial<SetState>, save = false) => {
@@ -139,21 +228,31 @@ export default function SessionLogger(props: Props) {
   };
 
   const start = (r: Readiness, cmj: string, bw: string) => {
-    track(
-      startStrengthSession({ week: props.week, day: props.day, readiness: r, cmjCm: toNum(cmj), bodyweight: toNum(bw) }).then((id) => {
-        setSession({
-          id,
-          status: "in_progress",
-          readiness: r,
-          cmjCm: cmj || null,
-          bodyweight: bw || null,
-          sessionRpe: null,
-          durationMin: null,
-          notes: null,
-          createdAt: new Date().toISOString(),
-        });
-      }),
-    );
+    // The phone picks the session id so a session can start without signal.
+    const id = newId();
+    const startedAt = new Date().toISOString();
+    setSession({
+      id,
+      status: "in_progress",
+      readiness: r,
+      cmjCm: cmj || null,
+      bodyweight: bw || null,
+      sessionRpe: null,
+      durationMin: null,
+      notes: null,
+      createdAt: startedAt,
+    });
+    void enqueue({
+      type: "start",
+      sessionId: id,
+      week: props.week,
+      day: props.day,
+      date: todayISO(),
+      startedAt,
+      readiness: r,
+      cmjCm: toNum(cmj),
+      bodyweight: toNum(bw),
+    });
   };
 
   // Progress counters
@@ -289,7 +388,7 @@ export default function SessionLogger(props: Props) {
                               placeholder="How did it feel? Technique, pain, straps…"
                               value={notes[ex.key] ?? ""}
                               onChange={(e) => setNotes((p) => ({ ...p, [ex.key]: e.target.value }))}
-                              onBlur={(e) => session && track(saveExerciseNote(session.id, ex.key, e.target.value))}
+                              onBlur={(e) => session && void enqueue({ type: "note", sessionId: session.id, exerciseKey: ex.key, note: e.target.value })}
                             />
                           )}
                         </div>
@@ -321,7 +420,7 @@ export default function SessionLogger(props: Props) {
 
       <aside className="space-y-5 order-1 lg:order-2 lg:sticky lg:top-8 contents lg:block">
         {!session ? (
-          <StartCard defaultBw={props.defaultBodyweight} onStart={start} busy={pending > 0} />
+          <StartCard defaultBw={props.defaultBodyweight} onStart={start} busy={false} />
         ) : (
           <StatusBar
             session={session}
@@ -331,9 +430,10 @@ export default function SessionLogger(props: Props) {
             plannedContacts={props.plannedContacts}
             pending={pending}
             error={error}
+            sync={sync}
             onReadiness={(r) => {
               setSession({ ...session, readiness: r });
-              track(updateSessionMeta(session.id, { readiness: r }));
+              saveMeta({ readiness: r });
             }}
             onCmj={() => setCmjVideo(true)}
           />
@@ -342,15 +442,29 @@ export default function SessionLogger(props: Props) {
           <div className="order-3 lg:order-none">
             <FinishCard
               session={session}
-              onFinish={(input) =>
-                track(
-                  completeSession(session.id, input).then(() => {
-                    setSession({ ...session, status: "completed" });
-                    router.push("/");
-                  }),
-                )
-              }
-              onDelete={() => track(deleteSession(session.id, `/session/${props.week}/${props.day}`))}
+              onFinish={async (input) => {
+                setSession({ ...session, status: "completed", sessionRpe: input.sessionRpe != null ? String(input.sessionRpe) : null, durationMin: input.durationMin, notes: input.notes });
+                await enqueue({ type: "finish", sessionId: session.id, ...input, completedAt: new Date().toISOString() });
+                await flush();
+                // With signal, go back to Today; offline, stay here: the status bar shows it's waiting to sync.
+                if (navigator.onLine) router.push("/");
+              }}
+              onDelete={async () => {
+                if (await isLocalOnly(session.id)) {
+                  // Never reached the server: forget it on the phone.
+                  await forgetSession(session.id);
+                  setSession(null);
+                  setSets({});
+                  setNotes({});
+                  return;
+                }
+                if (!navigator.onLine) {
+                  setError("Delete needs signal");
+                  return;
+                }
+                await forgetSession(session.id);
+                track(deleteSession(session.id, `/session/${props.week}/${props.day}`));
+              }}
             />
           </div>
         )}
@@ -363,7 +477,7 @@ export default function SessionLogger(props: Props) {
           onClose={() => setCmjVideo(false)}
           onUse={(cm) => {
             setSession({ ...session, cmjCm: String(cm) });
-            track(updateSessionMeta(session.id, { cmjCm: cm }));
+            saveMeta({ cmjCm: cm });
             setCmjVideo(false);
           }}
         />
@@ -446,6 +560,7 @@ function StatusBar(props: {
   plannedContacts: number;
   pending: number;
   error: string | null;
+  sync: SyncState | null;
   onReadiness: (r: Readiness) => void;
   onCmj: () => void;
 }) {
@@ -490,10 +605,18 @@ function StatusBar(props: {
           </button>
           <span
             className="text-[11px] font-bold rounded-full px-2.5 py-1 truncate max-w-[7.5rem]"
-            style={props.error ? { background: "var(--red)" } : props.session.status === "completed" ? { background: "var(--yellow)", color: "var(--ink)" } : { background: "rgba(255,255,255,0.12)" }}
+            style={
+              props.error || props.sync?.needsLogin
+                ? { background: "var(--red)" }
+                : props.sync?.pending && props.sync.offline
+                  ? { background: "var(--amber)", color: "var(--ink)" }
+                  : props.session.status === "completed" && !props.sync?.pending
+                    ? { background: "var(--yellow)", color: "var(--ink)" }
+                    : { background: "rgba(255,255,255,0.12)" }
+            }
             role="status"
           >
-            {props.error ? `⚠ ${props.error}` : props.pending ? "Saving…" : props.session.status === "completed" ? "✓ Completed" : "✓ Saved"}
+            {statusLabel(props)}
           </span>
         </div>
       </div>
@@ -502,6 +625,16 @@ function StatusBar(props: {
       </div>
     </div>
   );
+}
+
+function statusLabel(p: { error: string | null; pending: number; sync: SyncState | null; session: SessionInfo }) {
+  if (p.error) return `⚠ ${p.error}`;
+  const q = p.sync;
+  if (q?.needsLogin) return "⚠ Log in to sync";
+  if (q?.pending) return q.offline ? `Offline · ${q.pending} to sync` : "Saving…";
+  if (p.pending) return "Saving…";
+  if (q?.failed) return `⚠ ${q.failed} not saved`;
+  return p.session.status === "completed" ? "✓ Completed" : "✓ Saved";
 }
 
 function LastLine({ last }: { last: LastPerformance }) {

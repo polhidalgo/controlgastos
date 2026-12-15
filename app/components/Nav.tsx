@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Art, Wordmark } from "./ui";
+import OfflineSetup from "./OfflineSetup";
 
 const ICONS: Record<string, React.ReactNode> = {
   today: (
@@ -69,6 +70,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <>
+      <OfflineSetup />
       {/* Desktop sidebar */}
       <aside
         className="hidden lg:flex fixed inset-y-0 left-0 z-40 w-[248px] flex-col px-6 pt-8 pb-7"

@@ -18,6 +18,7 @@ import type { Session } from "@/db/schema";
 import VideoLink from "./components/VideoLink";
 import { Arrow, CheckIcon, DAY_STYLE, Floater, PageHeader, Poster, Toast } from "./components/ui";
 import StripScroller from "./components/StripScroller";
+import OfflineSetup from "./components/OfflineSetup";
 
 export const dynamic = "force-dynamic";
 
@@ -84,6 +85,8 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   return (
     <div className="space-y-7">
       <PageHeader title="Today" badge={<>🔥 Week {week} of {TOTAL_WEEKS}</>} lead={`${meta.meso} · ${prettyDate(today)}. ${todayLine}`} />
+      {/* Keep this week's three sessions on the phone so they open in the gym without signal. */}
+      <OfflineSetup precache={["/", ...(["A", "B", "C"] as const).map((d) => `/session/${week}/${d}`)]} />
 
       {saved === "mat" && <Toast text="Mat session saved" />}
 

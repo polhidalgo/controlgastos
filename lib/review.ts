@@ -52,9 +52,10 @@ Guidelines:
 - Sessions marked "still to come" haven't happened yet: they are not missed and don't count against compliance (compliance = what was done out of what was planned up to today). Jump contacts are planned per day; compare each day with its own target.
 - Quote notes faithfully and don't attribute to a note anything it doesn't say.
 - Stay inside the program: never add exercises, sets or jump contacts beyond the plan (the planned contacts are a ceiling). Your levers are the program's own: load (repeat / +2.5–3 kg / reduce), dropping sets or contacts, swapping optional conditioning for rest, and substitutions he already chose.
-- Give kg only where there is data (a logged load or a % target); otherwise say "work up by RPE".
+- Give kg only where there is data (a logged load or a ≈kg target in the plan). If a lift has neither, write "work up by RPE" — never estimate a % of a 1RM that isn't set.
+- Headings must be plain Markdown "## " lines exactly as listed, never bold.
 - Be specific: for each main lift and weightlifting movement, compare the logged loads and RPE with the prescription and with previous weeks (e1RM %, top set, rule applied or not), and give exact kg for next week's main lifts (round to 2.5 kg).
-- In "Jumps & power", read the CMJ trend against baseline and last week. In "Your notes", answer each note of this week in one bullet (what it means and what to do); if there are none, say so in one line.
+- In "Jumps & power", read the CMJ trend against baseline and last week. In "Your notes", answer every item of "Notes this week" in its own bullet, in the same order (what it means and what to do); if there are none, say so in one line.
 - In "Next week", list concrete actions as bullets (loads, sets to keep or cut, contacts, conditioning choice, anything to watch).
 - Use bullet points and short paragraphs; no tables. Around 600–900 words.
 - Do not give nutrition, calorie, macro or weight-cut advice — the athlete works with a nutritionist.`;
@@ -224,6 +225,18 @@ export async function buildWeekSummary(week: number): Promise<string> {
     }
   }
 
+  // Every note of the week, numbered, so none gets skipped in "Your notes".
+  const weekNotes = [
+    ...notes
+      .filter((n) => n.week === week)
+      .map((n) => `Day ${n.day} · ${exerciseByKey(n.exerciseKey)?.name ?? n.exerciseKey}: "${n.note}"`),
+    ...weekSessions
+      .filter((x) => x.notes)
+      .map((x) => `${x.kind === "strength" ? `Day ${x.day}` : x.kind === "mat" ? `Mat ${prettyDate(x.date)}` : `Conditioning ${x.day}`} session: "${x.notes}"`),
+  ];
+  lines.push(`\n## Notes this week (answer every one in "Your notes")`);
+  lines.push(weekNotes.length ? weekNotes.map((n, i) => `${i + 1}. ${n}`).join("\n") : "None.");
+
   if (prevReview) {
     const nextIdx = prevReview.content.lastIndexOf("## Next week");
     const prevNext = (nextIdx >= 0 ? prevReview.content.slice(nextIdx) : prevReview.content.slice(-900)).slice(0, 1200);
@@ -233,11 +246,37 @@ export async function buildWeekSummary(week: number): Promise<string> {
   return lines.join("\n");
 }
 
+const SECTIONS = [
+  "Summary",
+  "Compliance",
+  "Strength & weightlifting",
+  "Jumps & power",
+  "Conditioning & mat load",
+  "Readiness & fatigue",
+  "Your notes",
+  "Next week",
+];
+
+/** Models sometimes bold a heading ("**## Compliance**"), which breaks the Markdown: turn it back into "## Compliance". */
+export function normalizeHeadings(text: string): string {
+  return text.replace(/^[*_ \t]*(#{2,3})[ \t]*[*_]*[ \t]*(.+?)[ \t]*[*_]*[ \t]*$/gm, (_m, h: string, t: string) => `${h} ${t}`);
+}
+
+export const missingSections = (text: string) =>
+  SECTIONS.filter((name) => !text.split("\n").some((line) => line.startsWith(`## ${name}`)));
+
 /** Generates (or regenerates) the review of a program week and stores it. */
 export async function generateWeeklyReview(week: number, source: "schedule" | "manual") {
   const settings = await getSettings();
   const summary = await buildWeekSummary(week);
-  const { model, text } = await completeWithFallback(SYSTEM_PROMPT, summary);
+  let { model, text } = await completeWithFallback(SYSTEM_PROMPT, summary);
+  text = normalizeHeadings(text);
+  if (missingSections(text).length) {
+    // One retry; keep whichever answer has more of the required sections.
+    const again = await completeWithFallback(SYSTEM_PROMPT, summary).catch(() => null);
+    const fixed = again ? normalizeHeadings(again.text) : null;
+    if (fixed && missingSections(fixed).length < missingSections(text).length) ({ model, text } = { model: again!.model, text: fixed });
+  }
   const row = {
     week,
     weekStart: weekStartDate(settings.startDate, week),

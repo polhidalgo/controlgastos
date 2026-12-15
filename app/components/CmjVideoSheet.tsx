@@ -153,7 +153,10 @@ export default function CmjVideoSheet({
   // Portal to <body>: cards above may create their own stacking context and clip a fixed overlay.
   return createPortal(
     <div className="fixed inset-0 z-[70] flex flex-col" style={{ background: "var(--bg)" }} role="dialog" aria-modal="true" aria-label="CMJ from video">
-      <header className="flex items-center justify-between gap-3 px-4 py-3 border-b" style={{ borderColor: "var(--border)" }}>
+      <header
+        className="flex items-center justify-between gap-3 px-4 pb-3 border-b"
+        style={{ borderColor: "var(--border)", paddingTop: "max(0.75rem, env(safe-area-inset-top))" }}
+      >
         <div>
           <p className="text-lg font-extrabold tracking-tight leading-tight">CMJ from video</p>
           <p className="text-xs" style={{ color: "var(--muted)" }}>Mark take-off and landing — the video stays on your phone</p>
@@ -164,7 +167,7 @@ export default function CmjVideoSheet({
       </header>
 
       <div className="flex-1 overflow-y-auto">
-        <div className="max-w-xl mx-auto w-full p-4 space-y-4 pb-10">
+        <div className="max-w-xl mx-auto w-full p-4 space-y-4" style={{ paddingBottom: "calc(2.5rem + env(safe-area-inset-bottom))" }}>
           <div className="space-y-2">
             <span className="label">Recorded as</span>
             <div className="flex flex-wrap gap-2">

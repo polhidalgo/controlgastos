@@ -190,7 +190,11 @@ function CondTier({ week, done, mats }: { week: number; done: boolean; mats: num
       <p className="text-sm font-semibold mt-2">{c?.system}</p>
       <p className="text-sm mt-1 leading-snug" style={{ color: "var(--muted)" }}>{c?.main}</p>
       <div className="mt-auto pt-4 space-y-2">
-        {mats > 0 && <p className="text-xs font-bold">{mats} mat session{mats > 1 ? "s" : ""} logged</p>}
+        {mats > 0 && (
+          <Link href="/mat" className="block text-xs font-bold underline underline-offset-2">
+            + {mats} mat session{mats > 1 ? "s" : ""} this week
+          </Link>
+        )}
         <Link href={`/conditioning/${week}`} className={`btn btn-sm w-full ${done ? "btn-outline" : "btn-yellow"}`} style={done ? undefined : { border: "2px solid var(--ink)" }}>
           {done ? "✓ Logged" : "Open"} <Arrow />
         </Link>

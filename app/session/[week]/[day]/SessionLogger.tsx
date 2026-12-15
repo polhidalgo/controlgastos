@@ -452,7 +452,11 @@ function StatusBar(props: {
   const r = props.session.readiness;
   const pct = Math.min(100, (props.doneSets / Math.max(1, props.totalSets)) * 100);
   return (
-    <div className="sticky top-[4.1rem] lg:static z-30 rounded-[1.25rem] px-3 pt-2.5 pb-3 space-y-2 shadow-[0_18px_40px_-24px_rgba(0,0,0,0.6)]" style={{ background: "var(--sidebar)", color: "#fff" }}>
+    <div
+      className="sticky lg:static z-30 rounded-[1.25rem] px-3 pt-2.5 pb-3 space-y-2 shadow-[0_18px_40px_-24px_rgba(0,0,0,0.6)]"
+      // Just under the top bar, whose height grows with the notch / Dynamic Island when opened from the Home Screen.
+      style={{ top: "calc(max(0.7rem, env(safe-area-inset-top)) + 3.4rem)", background: "var(--sidebar)", color: "#fff" }}
+    >
       <div className="flex items-center gap-2">
         <div className="flex gap-1 rounded-full p-1 shrink-0" style={{ background: "rgba(255,255,255,0.08)" }}>
           {(Object.keys(READINESS_INFO) as Readiness[]).map((x) => (

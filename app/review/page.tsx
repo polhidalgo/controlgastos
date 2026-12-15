@@ -40,9 +40,10 @@ export default async function ReviewPage() {
                   <p className="text-2xl font-extrabold tracking-tight flex items-center gap-2">
                     Week {r.week} {i === 0 && <span className="badge-new">New</span>}
                   </p>
-                  <p className="text-sm mt-0.5 truncate" style={{ color: "var(--muted)" }}>
-                    Week of {prettyDate(r.weekStart)} · {r.source === "schedule" ? "scheduled" : "manual"} ·{" "}
-                    {r.createdAt.toLocaleString("en-AU", { timeZone: "Australia/Brisbane", dateStyle: "medium", timeStyle: "short" })}
+                  <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>Week of {prettyDate(r.weekStart)}</p>
+                  <p className="text-xs" style={{ color: "var(--muted)" }}>
+                    {r.source === "schedule" ? "Sunday run" : "Run by hand"} ·{" "}
+                    {r.createdAt.toLocaleString("en-AU", { timeZone: "Australia/Brisbane", weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}
                   </p>
                 </div>
               </div>

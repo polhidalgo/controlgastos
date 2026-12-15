@@ -1,9 +1,11 @@
 import Link from "next/link";
-import { PageHeader, Poster, Toast } from "../components/ui";
+import { Arrow, PageHeader, Poster, Toast } from "../components/ui";
+import RpePicker from "../components/RpePicker";
+import ConfirmDelete from "../components/ConfirmDelete";
 import HeartRatePanel from "../components/HeartRatePanel";
 import { deleteSession, saveMatSession } from "@/lib/actions";
-import { getSessionById, getSettings } from "@/lib/data";
-import { todayISO } from "@/lib/dates";
+import { getAllSessions, getSessionById, getSettings } from "@/lib/data";
+import { prettyDate, todayISO } from "@/lib/dates";
 import { MAT_TYPES } from "@/lib/program";
 import { cleanNum, heartRateData } from "@/lib/metrics";
 
@@ -17,7 +19,8 @@ const IMPORTED: Record<string, string> = {
 
 export default async function MatPage({ searchParams }: { searchParams: Promise<{ id?: string; imported?: string }> }) {
   const { id, imported } = await searchParams;
-  const [settings, existing] = await Promise.all([getSettings(), id ? getSessionById(id) : Promise.resolve(undefined)]);
+  const [settings, existing, all] = await Promise.all([getSettings(), id ? getSessionById(id) : Promise.resolve(undefined), getAllSessions()]);
+  const recent = all.filter((s) => s.kind === "mat" && s.id !== id).slice(0, 8);
   const session = existing?.kind === "mat" ? existing : undefined;
   const hr = session ? heartRateData(session, settings.maxHr) : null;
 
@@ -25,13 +28,15 @@ export default async function MatPage({ searchParams }: { searchParams: Promise<
     <div className="space-y-7">
       <PageHeader
         back={{ href: "/", label: "Today" }}
-        title={session ? "Edit mat" : "Mat session"}
-        badge="🥋 Log it"
+        title={session ? "Mat session" : "Log mat"}
+        badge={session ? `🥋 ${prettyDate(session.date)}` : "🥋 Rounds count"}
         lead="Mat load (RPE × minutes) goes into the weekly review."
         right={
-          <Link href="/import" className="btn btn-outline btn-sm">
-            ⌚ Import from Zepp
-          </Link>
+          session ? (
+            <Link href="/mat" className="btn btn-outline btn-sm">+ New mat session</Link>
+          ) : (
+            <Link href="/import" className="btn btn-outline btn-sm">⌚ Import from Zepp</Link>
+          )
         }
       />
       {imported && IMPORTED[imported] && <Toast text={IMPORTED[imported]} />}
@@ -68,20 +73,37 @@ export default async function MatPage({ searchParams }: { searchParams: Promise<
             <input name="durationMin" className="input" inputMode="numeric" defaultValue={session?.durationMin ?? 60} />
           </label>
         </div>
-        <label className="block space-y-1">
-          <span className="label">RPE (1–10)</span>
-          <input name="sessionRpe" className="input" inputMode="decimal" placeholder="How hard were the rounds?" defaultValue={cleanNum(session?.sessionRpe) ?? ""} />
-        </label>
+        <RpePicker name="sessionRpe" label="How hard were the rounds?" defaultValue={cleanNum(session?.sessionRpe)} />
         <label className="block space-y-1">
           <span className="label">Notes</span>
           <textarea name="notes" className="input" rows={3} placeholder="Rounds, partners, injuries…" defaultValue={session?.notes ?? ""} />
         </label>
-        <button className="btn btn-yellow w-full text-lg">Save</button>
+        <button className="btn btn-yellow w-full text-lg">{session ? "Update" : "Save"}</button>
       </form>
-      {session && (
-        <form action={deleteSession.bind(null, session.id, "/progress")}>
-          <button className="w-full text-xs font-bold" style={{ color: "var(--red)" }}>Delete this mat session</button>
-        </form>
+      {session && <ConfirmDelete action={deleteSession.bind(null, session.id, "/mat")} label="Delete this mat session" />}
+      {recent.length > 0 && (
+        <section className="card p-5">
+          <p className="text-lg font-extrabold tracking-tight mb-2">Recent mat sessions</p>
+          <ul className="divide-y" style={{ borderColor: "var(--border)" }}>
+            {recent.map((m) => (
+              <li key={m.id}>
+                <Link href={`/mat?id=${m.id}`} className="flex items-center justify-between gap-3 py-3">
+                  <span className="min-w-0">
+                    <span className="block font-bold truncate">
+                      {m.protocol ?? "Mat"}
+                      {m.source ? " ⌚" : ""}
+                    </span>
+                    <span className="block text-xs" style={{ color: "var(--muted)" }}>
+                      {prettyDate(m.date)} · {m.durationMin ?? "?"} min{m.sessionRpe != null ? ` · RPE ${cleanNum(m.sessionRpe)}` : " · no RPE"}
+                      {m.avgHr ? ` · avg ${m.avgHr} bpm` : ""}
+                    </span>
+                  </span>
+                  <Arrow />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       </div>
       </div>

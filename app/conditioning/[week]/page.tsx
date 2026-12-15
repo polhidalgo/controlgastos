@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { saveConditioning } from "@/lib/actions";
+import { deleteSession, saveConditioning } from "@/lib/actions";
 import { getPlannedSession, getSettings } from "@/lib/data";
 import { todayISO, weekDayDate } from "@/lib/dates";
 import { CONDITIONING_NOTES, getConditioningWeek, PROTOCOLS, TOTAL_WEEKS } from "@/lib/program";
@@ -8,6 +8,8 @@ import type { Session } from "@/db/schema";
 import VideoLink from "@/app/components/VideoLink";
 import { cleanNum, heartRateData } from "@/lib/metrics";
 import HeartRatePanel from "@/app/components/HeartRatePanel";
+import RpePicker from "@/app/components/RpePicker";
+import ConfirmDelete from "@/app/components/ConfirmDelete";
 import { Arrow, CheckItem, Chevron, PageHeader, Poster, Toast } from "@/app/components/ui";
 
 export const dynamic = "force-dynamic";
@@ -30,7 +32,10 @@ export default async function ConditioningPage({
   const c = getConditioningWeek(week)!;
   const codes = new Set([c.main, c.alternative, c.optional].map((s) => s.slice(0, 2)));
   const protocols = PROTOCOLS.filter((p) => codes.has(p.code));
-  const saturday = weekDayDate(settings.startDate, week, 5);
+  // Default date: today when it falls in this program week, otherwise the planned Saturday.
+  const today = todayISO();
+  const inWeek = today >= weekDayDate(settings.startDate, week, 0) && today <= weekDayDate(settings.startDate, week, 6);
+  const defaultDate = inWeek ? today : weekDayDate(settings.startDate, week, 5);
 
   return (
     <div className="space-y-7">
@@ -90,8 +95,8 @@ export default async function ConditioningPage({
         const hr = s ? heartRateData(s, settings.maxHr) : null;
         return hr ? <HeartRatePanel key={s!.id} data={hr} title={`Heart rate · ${s!.day === "optional" ? "optional" : "main"} session`} /> : null;
       })}
-      <LogForm week={week} day="main" title="Log main session" options={[c.main, c.alternative]} session={main} defaultDate={saturday} />
-      <LogForm week={week} day="optional" title="Log optional session" options={[c.optional]} session={optional} defaultDate={todayISO()} />
+      <LogForm week={week} day="main" title="Log main session" options={[c.main, c.alternative]} session={main} defaultDate={defaultDate} />
+      <LogForm week={week} day="optional" title="Log optional session" options={[c.optional]} session={optional} defaultDate={defaultDate} />
       </div>
     </div>
   );
@@ -113,6 +118,7 @@ function LogForm({
   defaultDate: string;
 }) {
   return (
+    <div className="space-y-1">
     <form action={saveConditioning} className={`card p-5 space-y-4 ${day === "main" && !session ? "card-featured" : ""}`}>
       <input type="hidden" name="week" value={week} />
       <input type="hidden" name="day" value={day} />
@@ -147,15 +153,14 @@ function LogForm({
           <input name="maxHr" className="input" inputMode="numeric" defaultValue={session?.maxHr ?? ""} />
         </label>
       </div>
-      <label className="block space-y-1">
-        <span className="label">RPE (1–10)</span>
-        <input name="sessionRpe" className="input" inputMode="decimal" defaultValue={cleanNum(session?.sessionRpe) ?? ""} />
-      </label>
+      <RpePicker name="sessionRpe" defaultValue={cleanNum(session?.sessionRpe)} />
       <label className="block space-y-1">
         <span className="label">Notes</span>
         <textarea name="notes" className="input" rows={2} placeholder="Machine, splits, how it felt…" defaultValue={session?.notes ?? ""} />
       </label>
       <button className={`btn w-full ${day === "main" ? "btn-yellow" : "btn-primary"}`}>{session ? "Update" : "Save"}</button>
     </form>
+    {session && <ConfirmDelete action={deleteSession.bind(null, session.id, `/conditioning/${week}`)} label={`Delete ${day} session`} />}
+    </div>
   );
 }

@@ -240,7 +240,15 @@ export function Poster({
         <p className="h-display text-[2.6rem] mt-1" style={tone === "aqua" ? { color: "#fff" } : undefined}>
           {title}
         </p>
-        {sub && <p className="text-sm font-semibold mt-auto pt-6 opacity-85 max-w-[16rem] leading-snug" style={tone === "aqua" ? { color: "#fff" } : undefined}>{sub}</p>}
+        {sub && (
+          <p
+            className="text-sm font-semibold mt-auto pt-6 opacity-85 max-w-[16rem] leading-snug"
+            // The 3D object sits bottom-right, where the sub line is: keep the text clear of it.
+            style={{ marginRight: Math.round(artSize * 0.3), ...(tone === "aqua" ? { color: "#fff" } : {}) }}
+          >
+            {sub}
+          </p>
+        )}
       </div>
       {tag && (
         <span className="badge-new absolute top-3.5 right-3.5 z-20" style={tagStyle}>

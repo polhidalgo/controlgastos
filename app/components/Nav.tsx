@@ -117,7 +117,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
           <Wordmark />
         </Link>
         <div className="flex items-center gap-2">
-          <Link href="/guide" className="pill !py-1 !px-3 text-xs" data-active={path.startsWith("/guide")}>
+          <Link href="/guide" className="pill !py-1.5 !px-3.5 text-xs min-h-9" data-active={path.startsWith("/guide")}>
             Guide
           </Link>
           <Link href="/mat" className="btn btn-yellow btn-sm">
@@ -128,8 +128,9 @@ export default function Shell({ children }: { children: React.ReactNode }) {
 
       <div className="lg:pl-[248px]">
         <main className="mx-auto max-w-6xl px-4 pt-3 md:px-8 md:pt-6 lg:px-12 lg:pt-14">{children}</main>
-        <footer className="mx-auto max-w-6xl px-4 md:px-8 lg:px-12 pt-14 pb-32 lg:pb-10">
-          <div className="rounded-[2rem] py-10 md:py-14 flex flex-col items-center gap-4 overflow-hidden" style={{ background: "var(--sidebar)" }}>
+        <div className="lg:hidden h-32" aria-hidden />
+        <footer className="hidden lg:block mx-auto max-w-6xl px-12 pt-14 pb-10">
+          <div className="rounded-[2rem] py-14 flex flex-col items-center gap-4 overflow-hidden" style={{ background: "var(--sidebar)" }}>
             <Art name="logo" alt="S&C" className="w-[min(60vw,340px)] hover-wobble" />
             <Link href="/" className="btn btn-yellow btn-sm">Train today</Link>
           </div>

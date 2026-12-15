@@ -89,6 +89,23 @@ export default async function ProgramPage() {
           </section>
         );
       })}
+
+      <section className="card p-5 md:p-7 grid md:grid-cols-[1.4fr_1fr] gap-5 items-center">
+        <div>
+          <p className="text-xl font-extrabold tracking-tight">Program file (.xlsx)</p>
+          <p className="text-sm mt-1" style={{ color: "var(--muted)" }}>
+            This program in the standard template, with a <b style={{ color: "var(--ink)" }}>Progression</b> sheet (did it work? 1RMs, e1RM per week, week by week, every exercise first vs last) and the full set and session logs. Use it to write the next program; a blank template is there too.
+          </p>
+        </div>
+        <div className="flex flex-col gap-2.5">
+          <a href="/api/program/export" download className="btn btn-primary">
+            ⬇ Export program + progress
+          </a>
+          <a href="/api/program/export?blank=1" download className="btn btn-outline">
+            Blank template
+          </a>
+        </div>
+      </section>
     </div>
   );
 }

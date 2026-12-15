@@ -52,7 +52,7 @@ export function repsPerSet(reps: string | null | undefined): number | null {
 const epley = (load: number, reps: number) => (reps <= 1 ? load : load * (1 + reps / 30));
 /** Max load for `reps` reps from a 1RM (inverse Epley). */
 const repMax = (oneRm: number, reps: number) => (reps <= 1 ? oneRm : oneRm / (1 + reps / 30));
-const floorHalf = (n: number) => Math.floor(n * 2) / 2;
+export const floorHalf = (n: number) => Math.floor(n * 2) / 2;
 
 export type SetLike = { weightKg: number | null; reps: string | null; rpe: number | null };
 
@@ -63,17 +63,21 @@ export type SetLike = { weightKg: number | null; reps: string | null; rpe: numbe
  * Pull-ups: the same on bodyweight + added load, minus bodyweight.
  */
 export function setE1rm(key: OneRmKey, set: SetLike, bodyweight: number | null): number | null {
-  const lift = ONE_RM_LIFTS[key];
+  return estimateE1rm(ONE_RM_LIFTS[key].kind, set, bodyweight);
+}
+
+/** The same estimate for any exercise, given how it's loaded. */
+export function estimateE1rm(kind: LiftKind, set: SetLike, bodyweight: number | null): number | null {
   const reps = repsPerSet(set.reps);
   if (!reps) return null;
-  if (lift.kind === "weightlifting") {
+  if (kind === "weightlifting") {
     if (!set.weightKg || set.weightKg <= 0 || reps > 5) return null;
     return set.weightKg * (1 + (reps - 1) / 30);
   }
   const rir = set.rpe == null ? 0 : Math.min(3, Math.max(0, 10 - set.rpe));
   const effective = reps + rir;
   if (effective > 12) return null;
-  if (lift.kind === "bodyweight") {
+  if (kind === "bodyweight") {
     if (!bodyweight) return null;
     const added = set.weightKg ?? 0;
     return epley(bodyweight + added, effective) - bodyweight;

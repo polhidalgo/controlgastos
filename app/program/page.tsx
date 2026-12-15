@@ -67,7 +67,7 @@ export default async function ProgramPage() {
                         {isCurrent && <span className="badge-yellow">This week</span>}
                       </p>
                       <p className="text-sm mt-0.5" style={{ color: "var(--muted)" }}>
-                        {prettyDate(weekDayDate(settings.startDate, w.week, 0))} – {prettyDate(weekDayDate(settings.startDate, w.week, 6))} · {w.contacts.total} contacts · drops {w.dropHeight.toLowerCase()}
+                        {prettyDate(weekDayDate(settings.startDate, w.week, 0))} – {prettyDate(weekDayDate(settings.startDate, w.week, 6))} · {w.contacts.total} contacts · {/^no/i.test(w.dropHeight) ? "no drop jumps" : `${w.dropHeight} drops`}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">

@@ -15,8 +15,23 @@ export type WeekPoint = {
 };
 export type SessionPoint = { label: string; date: string; cmj: number | null; bodyweight: number | null; readiness: string | null };
 
-// Light theme: ink, signal yellow and one blue — the same accents as the rest of the UI
-const C = { ink: "#1e1e1e", yellow: "#f2e52e", blue: "#2f6bff", red: "#f0383b", planned: "#ddd8cb" };
+// Light theme: ink, signal yellow and one blue — the same accents as the rest of the UI.
+// The stacked load series use a validated categorical set (≥ 3:1 on white, colour-blind safe): strength blue,
+// mat orange, conditioning green — the brand yellow is too light to read as a bar on white.
+const C = { ink: "#1e1e1e", yellow: "#f2e52e", blue: "#2f6bff", red: "#f0383b", planned: "#ddd8cb", strength: "#2f6bff", mat: "#d9480f", conditioning: "#0f8a5a" };
+
+/** Even ticks on round numbers (5 or 10 kg, 2 or 5 cm) instead of whatever falls out of min−x / max+x. */
+function niceAxis(values: number[], baseStep: number) {
+  if (!values.length) return { domain: [0, baseStep] as [number, number], ticks: [0, baseStep] };
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const step = max - min > baseStep * 8 ? baseStep * 2 : baseStep;
+  const lo = Math.floor((min - step / 2) / step) * step;
+  const hi = Math.ceil((max + step / 2) / step) * step;
+  const ticks: number[] = [];
+  for (let t = lo; t <= hi + 1e-9; t += step) ticks.push(Math.round(t * 10) / 10);
+  return { domain: [lo, hi] as [number, number], ticks };
+}
 const SURFACE = "#ffffff";
 const GRID = "#eeeae0";
 const AXIS = { stroke: "#d8d3c6", tick: { fill: "#6f6b62", fontSize: 11, fontWeight: 600 } };
@@ -53,7 +68,7 @@ export default function ProgressCharts({ lifts, weeks, sessions }: { lifts: Lift
               <LineChart data={selected?.points ?? []} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
                 <CartesianGrid stroke={GRID} vertical={false} />
                 <XAxis dataKey="label" {...AXIS} tickLine={false} />
-                <YAxis {...AXIS} tickLine={false} axisLine={false} domain={[(min: number) => Math.floor(min - 5), (max: number) => Math.ceil(max + 5)]} unit=" kg" width={70} />
+                <YAxis {...AXIS} tickLine={false} axisLine={false} {...niceAxis((selected?.points ?? []).map((p) => p.e1rm), 5)} unit=" kg" width={70} />
                 <Tooltip
                   {...TOOLTIP}
                   formatter={(v, _n, item) => [`${v} kg (${(item?.payload as { top: string }).top})`, "e1RM"]}
@@ -77,9 +92,9 @@ export default function ProgressCharts({ lifts, weeks, sessions }: { lifts: Lift
               <YAxis {...AXIS} tickLine={false} axisLine={false} width={56} />
               <Tooltip {...TOOLTIP} />
               <Legend {...LEGEND} />
-              <Bar dataKey="strength" name="Strength" stackId="load" fill={C.ink} stroke={SURFACE} strokeWidth={2} />
-              <Bar dataKey="mat" name="Mat" stackId="load" fill={C.yellow} stroke={SURFACE} strokeWidth={2} />
-              <Bar dataKey="conditioning" name="Conditioning" stackId="load" fill={C.blue} stroke={SURFACE} strokeWidth={2} radius={[8, 8, 0, 0]} />
+              <Bar dataKey="strength" name="Strength" stackId="load" fill={C.strength} stroke={SURFACE} strokeWidth={2} />
+              <Bar dataKey="mat" name="Mat" stackId="load" fill={C.mat} stroke={SURFACE} strokeWidth={2} />
+              <Bar dataKey="conditioning" name="Conditioning" stackId="load" fill={C.conditioning} stroke={SURFACE} strokeWidth={2} radius={[8, 8, 0, 0]} />
             </BarChart>
           </ResponsiveContainer>
         )}
@@ -117,7 +132,7 @@ function SmallLine({ data, dataKey, unit }: { data: SessionPoint[]; dataKey: "cm
       <LineChart data={data} margin={{ top: 8, right: 8, left: -18, bottom: 0 }}>
         <CartesianGrid stroke={GRID} vertical={false} />
         <XAxis dataKey="label" {...AXIS} tickLine={false} />
-        <YAxis {...AXIS} tickLine={false} axisLine={false} domain={[(min: number) => Math.floor(min - 2), (max: number) => Math.ceil(max + 2)]} width={56} />
+        <YAxis {...AXIS} tickLine={false} axisLine={false} {...niceAxis(data.map((d) => Number(d[dataKey])), 2)} width={56} />
         <Tooltip {...TOOLTIP} formatter={(v) => [`${v}${unit}`, dataKey === "cmj" ? "CMJ" : "Bodyweight"]} />
         <Line type="monotone" dataKey={dataKey} stroke={C.ink} strokeWidth={2.5} dot={{ r: 5, fill: dataKey === "cmj" ? C.yellow : C.blue, stroke: C.ink, strokeWidth: 2 }} />
       </LineChart>
@@ -139,7 +154,7 @@ function Empty({ text = "No data yet — log a session first." }: { text?: strin
   return (
     <div className="well py-10 flex flex-col items-center gap-2 text-sm font-semibold" style={{ color: "var(--muted)" }}>
       {/* eslint-disable-next-line @next/next/no-img-element */}
-      <img src="/art/sphere.webp" alt="" className="w-12 animate-float" />
+      <img src="/art/sphere.webp" alt="" className="w-12" />
       {text}
     </div>
   );

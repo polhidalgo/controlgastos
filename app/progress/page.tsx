@@ -100,9 +100,9 @@ export default async function ProgressPage() {
                 <Link href={href} className="group flex items-center justify-between gap-3 py-3 text-sm">
                   <span className="flex items-center gap-3 min-w-0">
                     <Art name={s.kind === "strength" ? DAY_STYLE[(s.day ?? "A") as "A"].art : s.kind === "conditioning" ? "coil" : "medball"} className="w-9 h-9 object-contain shrink-0 transition-transform group-hover:-rotate-12 group-hover:scale-110" />
-                    <span className="min-w-0 truncate">
-                      <b>{title}</b>
-                      <span style={{ color: "var(--muted)" }}> · W{s.week} · {prettyDate(s.date)}</span>
+                    <span className="min-w-0">
+                      <b className="block truncate">{title}</b>
+                      <span className="block text-xs truncate" style={{ color: "var(--muted)" }}>W{s.week} · {prettyDate(s.date)}</span>
                     </span>
                   </span>
                   <span className="flex items-center gap-2 shrink-0 text-xs font-bold">
@@ -129,7 +129,8 @@ export default async function ProgressPage() {
 function Stat({ label, value, unit, art, featured }: { label: string; value: string; unit: string; art: ArtName; featured?: boolean }) {
   return (
     <div className={`card card-hover p-3.5 md:p-6 relative overflow-hidden ${featured ? "card-featured" : ""}`}>
-      <Art name={art} className="absolute -right-3 -top-3 w-14 md:w-24 opacity-90 rotate-12" />
+      {/* On a phone the tile is too narrow to share with the 3D object, so it only shows from md up. */}
+      <Art name={art} className="hidden md:block absolute -right-3 -top-3 w-24 opacity-90 rotate-12" />
       <p className="text-xs md:text-sm font-bold relative" style={{ color: "var(--muted)" }}>{label}</p>
       <p className="mt-3 md:mt-6 relative">
         <span className="text-3xl md:text-5xl font-extrabold tabular-nums tracking-tight">{value}</span>

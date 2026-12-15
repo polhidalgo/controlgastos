@@ -16,7 +16,8 @@ import {
 } from "@/lib/program";
 import type { Session } from "@/db/schema";
 import VideoLink from "./components/VideoLink";
-import { Arrow, CheckIcon, DAY_STYLE, Floater, Marquee, PageHeader, Poster, Toast } from "./components/ui";
+import { Arrow, CheckIcon, DAY_STYLE, Floater, PageHeader, Poster, Toast } from "./components/ui";
+import StripScroller from "./components/StripScroller";
 
 export const dynamic = "force-dynamic";
 
@@ -70,13 +71,19 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
   const lastReview = reviews[0];
   const daysElapsed = differenceInCalendarDays(parseISO(today), parseISO(settings.startDate)) + 1;
   const pct = Math.min(100, (daysElapsed / (TOTAL_WEEKS * 7)) * 100);
-  const liftNames = [
-    ...new Set((["A", "B", "C"] as StrengthDay[]).flatMap((d) => getDayExercises(week, d).filter(isMainLift).map((e) => e.name))),
-  ];
+  const matsToday = mats.filter((s) => s.date === today);
+  const todayLine =
+    plan.type === "strength"
+      ? `Day ${plan.day} today.`
+      : plan.type === "mat"
+        ? "Mat day."
+        : plan.type === "conditioning"
+          ? "Conditioning day."
+          : "Rest day.";
 
   return (
     <div className="space-y-7">
-      <PageHeader title="Today" badge={<>🔥 Week {week} of {TOTAL_WEEKS}</>} lead={`${meta.meso} — ${prettyDate(today)}. Pick up where you left off.`} />
+      <PageHeader title="Today" badge={<>🔥 Week {week} of {TOTAL_WEEKS}</>} lead={`${meta.meso} · ${prettyDate(today)}. ${todayLine}`} />
 
       {saved === "mat" && <Toast text="Mat session saved" />}
 
@@ -106,10 +113,26 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         {plan.type === "conditioning" && <ConditioningCard week={week} done={condMain} />}
 
         {plan.type === "mat" && (
-          <article className="card card-hover p-2.5 flex flex-col">
-            <Poster tone={DAY_STYLE.MAT.tone} art={DAY_STYLE.MAT.art} tag="Today" eyebrow="Mat day" title="On the mat" sub={plan.optionalConditioning ? "Your own mat plan. Optional conditioning fits today or Saturday." : "Your own mat plan."} />
+          <article className={`card p-2.5 flex flex-col ${matsToday.length ? "" : "card-featured"}`}>
+            <Poster
+              tone={DAY_STYLE.MAT.tone}
+              art={DAY_STYLE.MAT.art}
+              tag={matsToday.length ? "Done" : "Today"}
+              tagTone={matsToday.length ? "yellow" : "red"}
+              eyebrow={`Mat day · ${mats.length} logged this week`}
+              title="On the mat"
+              sub={plan.optionalConditioning ? "Your own mat plan. Optional conditioning fits today or Saturday." : "Your own mat plan."}
+            />
             <div className="p-2.5 pt-4 mt-auto space-y-2">
-              <Link href="/mat" className="btn btn-yellow w-full">+ Log mat session</Link>
+              {matsToday.map((m) => (
+                <Link key={m.id} href={`/mat?id=${m.id}`} className="flex items-center justify-between gap-2 rounded-2xl px-3 py-2.5 text-sm font-bold" style={{ background: "var(--surface-2)" }}>
+                  <span className="truncate">✓ {m.protocol ?? "Mat"} · {m.durationMin ?? "?"} min{m.sessionRpe != null ? ` · RPE ${m.sessionRpe}` : ""}</span>
+                  <Arrow />
+                </Link>
+              ))}
+              <Link href="/mat" className={`btn w-full ${matsToday.length ? "btn-outline" : "btn-yellow text-lg"}`}>
+                {matsToday.length ? "+ Log another" : "+ Log mat session"}
+              </Link>
               {plan.optionalConditioning && (
                 <Link href={`/conditioning/${week}`} className="btn btn-outline w-full">Optional conditioning</Link>
               )}
@@ -127,10 +150,12 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
           <StrengthCard key={d} week={week} day={d} session={strength(d)} oneRms={settings.oneRms} />
         ))}
 
-        <Link href="/mat" className="card card-hover p-2.5 block">
-          <Poster tone="ink" art="medball" title="Mat" eyebrow={`${mats.length} logged this week`} sub="Rounds, drilling, open mat — log the load." height={170} artSize={120} />
-          <p className="px-2.5 py-3 font-bold flex items-center justify-between">+ Log mat session <Arrow /></p>
-        </Link>
+        {plan.type !== "mat" && (
+          <Link href="/mat" className="card card-hover p-2.5 block">
+            <Poster tone="ink" art="medball" title="Mat" eyebrow={`${mats.length} logged this week`} sub="Rounds, drilling, open mat — log the load." height={170} artSize={120} />
+            <p className="px-2.5 py-3 font-bold flex items-center justify-between">+ Log mat session <Arrow /></p>
+          </Link>
+        )}
 
         <Link href={`/conditioning/${week}`} className="card card-hover p-2.5 block">
           <Poster
@@ -155,11 +180,6 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         )}
       </div>
 
-      {liftNames.length > 0 && (
-        <div className="-mx-4 md:mx-0 md:rounded-2xl py-3.5 font-extrabold text-lg md:text-xl tracking-tight" style={{ background: "var(--yellow)" }}>
-          <Marquee items={liftNames.map((n) => <span key={n}>{n}</span>)} speed={Math.max(20, liftNames.length * 4)} />
-        </div>
-      )}
     </div>
   );
 }
@@ -235,7 +255,7 @@ function WeekStrip({ week, offset, startDate, sessions }: { week: number; offset
   });
 
   return (
-    <div className="flex gap-2 overflow-x-auto -mx-4 px-4 md:-mx-8 md:px-8 lg:mx-0 lg:px-0 lg:flex-wrap pb-1 min-w-0 [scrollbar-width:none]">
+    <StripScroller className="flex gap-2 overflow-x-auto -mx-4 px-4 md:-mx-8 md:px-8 lg:mx-0 lg:px-0 lg:flex-nowrap pb-1 min-w-0 [scrollbar-width:none]">
       {items.map((it) => {
         const inner = (
           <>
@@ -259,7 +279,7 @@ function WeekStrip({ week, offset, startDate, sessions }: { week: number; offset
           </span>
         );
       })}
-    </div>
+    </StripScroller>
   );
 }
 

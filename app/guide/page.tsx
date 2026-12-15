@@ -7,11 +7,12 @@ import {
   PROTOCOLS,
   RULES,
   SESSION_ORDER,
-  STANDARDS,
   WEEK_TEMPLATE,
   WEIGHTLIFTING_GUIDE,
 } from "@/lib/program";
 import VideoLink from "@/app/components/VideoLink";
+import StandardsList from "@/app/components/StandardsList";
+import { standardsProgress } from "@/lib/one-rm";
 import { Art, CheckItem, Chevron, PageHeader } from "@/app/components/ui";
 
 export const dynamic = "force-dynamic";
@@ -129,31 +130,8 @@ export default async function GuidePage() {
       </div>
 
       <Section title="Strength standards (Charles)">
-        <p className="text-sm mb-4" style={{ color: "var(--muted)" }}>Goals to chase, not requirements. Bodyweight {bw ?? "?"} kg.</p>
-        <ul className="grid gap-4 md:grid-cols-2">
-          {STANDARDS.map((s) => {
-            const goal = bw ? Math.round(bw * s.factor * 2) / 2 : null;
-            const mine = s.ref ? settings.oneRms[s.ref] : null;
-            const pct = goal && mine ? Math.round((mine / goal) * 100) : null;
-            return (
-              <li key={s.label} className="text-sm well p-3.5">
-                <div className="flex justify-between gap-2">
-                  <span className="font-bold">{s.label}</span>
-                  <span className="shrink-0" style={{ color: "var(--muted)" }}>
-                    {s.target}
-                    {goal ? ` = ${goal} kg` : ""}
-                  </span>
-                </div>
-                {pct != null && (
-                  <div className="mt-2 h-2.5 rounded-full overflow-hidden bg-white">
-                    <div className="h-full rounded-full" style={{ width: `${Math.min(100, pct)}%`, background: pct >= 100 ? "var(--ink)" : "var(--yellow)" }} />
-                  </div>
-                )}
-                {pct != null && <p className="text-xs mt-1 font-semibold" style={{ color: "var(--muted)" }}>Your 1RM {mine} kg · {pct}%</p>}
-              </li>
-            );
-          })}
-        </ul>
+        <p className="text-sm mb-4" style={{ color: "var(--muted)" }}>Goals to chase, not requirements. Bodyweight {bw ?? "?"} kg; your numbers come from the 1RMs in Settings, raised by your sets.</p>
+        <StandardsList rows={standardsProgress(settings.oneRms, bw)} />
       </Section>
 
       <div className="grid gap-5 md:grid-cols-2 [&>*]:min-w-0">

@@ -1,16 +1,18 @@
 import { saveSettings } from "@/lib/actions";
 import { getSettings } from "@/lib/data";
-import { ONE_RM_LABELS, type OneRmKey } from "@/lib/program";
+import { ONE_RM_KEYS, ONE_RM_LIFTS, sourceText } from "@/lib/one-rm";
 import { PageHeader, Poster, Toast } from "../components/ui";
 
 export const dynamic = "force-dynamic";
+
+const UNIT_HINT = { kg: "kg", "+kg": "kg added on the belt", "kg/hand": "kg per dumbbell" } as const;
 
 export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
   const [{ saved }, settings] = await Promise.all([searchParams, getSettings()]);
 
   return (
     <div className="space-y-7">
-      <PageHeader title="Settings" badge="⚙️ Your numbers" lead="Target loads are % × these 1RMs, rounded to 2.5 kg. RPE always wins." />
+      <PageHeader title="Settings" badge="⚙️ Your numbers" lead="Target loads are % × these 1RMs, rounded to 2.5 kg. They only go up — from your sets or by hand. RPE always wins." />
       {saved && <Toast text="Saved" />}
       <div className="grid gap-5 md:grid-cols-[1.3fr_1fr] items-start [&>*]:min-w-0">
       <form action={saveSettings} className="card p-5 md:p-7 space-y-5">
@@ -27,22 +29,34 @@ export default async function SettingsPage({ searchParams }: { searchParams: Pro
           <input name="maxHr" className="input" inputMode="numeric" placeholder="e.g. 189" defaultValue={settings.maxHr ?? ""} />
           <span className="block text-xs" style={{ color: "var(--muted)" }}>Heart-rate zones of imported Zepp workouts are % of this.</span>
         </label>
-        <div className="space-y-2.5">
-          <p className="text-xl font-extrabold tracking-tight pt-2">1RM (kg)</p>
-          {(Object.keys(ONE_RM_LABELS) as OneRmKey[]).map((k) => (
-            <label key={k} className="flex items-center justify-between gap-3">
-              <span className="font-semibold">{ONE_RM_LABELS[k]}</span>
-              <input
-                name={k}
-                className="input !w-28 text-right"
-                inputMode="decimal"
-                placeholder="not set"
-                defaultValue={settings.oneRms[k] ?? ""}
-              />
-            </label>
-          ))}
-          <p className="text-xs" style={{ color: "var(--muted)" }}>
-            No 1RM yet? Work by RPE in week 1, log your loads and estimate it from the Progress page.
+        <div className="space-y-3">
+          <p className="text-xl font-extrabold tracking-tight pt-2">1RM</p>
+          {ONE_RM_KEYS.map((k) => {
+            const lift = ONE_RM_LIFTS[k];
+            const info = settings.oneRmInfo[k];
+            return (
+              <label key={k} className="block">
+                <span className="flex items-center justify-between gap-3">
+                  <span className="min-w-0">
+                    <span className="font-semibold block">{lift.label}</span>
+                    <span className="block text-xs" style={{ color: "var(--muted)" }}>{UNIT_HINT[lift.unit]}</span>
+                  </span>
+                  <span className="flex items-center gap-1.5 shrink-0">
+                    {lift.unit === "+kg" && <span className="font-bold" style={{ color: "var(--muted)" }}>+</span>}
+                    <input name={k} className="input !w-24 text-right" inputMode="decimal" placeholder="not set" defaultValue={info.value ?? ""} />
+                  </span>
+                </span>
+                {info.source === "auto" && info.auto && (
+                  <span className="block text-xs mt-1 font-semibold" style={{ color: "#0b7a4f" }}>
+                    ↑ From your sets · {sourceText(info.auto)}
+                    {info.manual != null ? ` (you had ${info.manual})` : ""}
+                  </span>
+                )}
+              </label>
+            );
+          })}
+          <p className="text-xs pt-1" style={{ color: "var(--muted)" }}>
+            Your 1RMs go up on their own when a done set estimates higher (Epley with reps in reserve; weightlifting by reps only). A weaker day never lowers them. To reset one, type a new number: sets saved before that stop counting.
           </p>
         </div>
         <button className="btn btn-yellow w-full text-lg">Save</button>

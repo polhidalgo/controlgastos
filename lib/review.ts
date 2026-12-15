@@ -2,6 +2,7 @@ import "server-only";
 import { db } from "@/db";
 import { weeklyReviews } from "@/db/schema";
 import { getAllExerciseNotes, getAllSessions, getAllSetLogs, getReview, getSettings } from "./data";
+import { fmtOneRm, ONE_RM_KEYS, ONE_RM_LIFTS, sourceText, standardsProgress } from "./one-rm";
 import { DAY_OFFSET, prettyDate, todayISO, weekDayDate, weekStartDate } from "./dates";
 import { completeWithFallback } from "./groq";
 import { hardMinutes } from "./fit-import";
@@ -17,6 +18,7 @@ import {
   TOTAL_WEEKS,
   tracksLoad,
   WARMUP_BLOCK,
+  type OneRmKey,
   type StrengthDay,
 } from "./program";
 
@@ -35,6 +37,7 @@ How to use the history in the data:
 - Under each exercise, "previous:" lists the last times he did the same exercise (most recent first) and "vs W…:" compares this week with the last time. Compare like with like: e1RM already normalises reps and RPE, so use it across different rep schemes. Prescriptions change between mesocycles (weeks 4 and 7) and within them (reps go down, RPE up), so a different load for a different rep target, or a new exercise, is not a regression by itself. An e1RM change within about ±2–3 % is noise.
 - Call out clear regressions (e1RM down ≥ 3 %, or the same load and reps at a higher RPE) and new bests, and say whether the progression rule was applied ("rule:" lines). When something went down, look for a reason in the notes, the traffic light, the CMJ and the mat load before it.
 - CMJ: compare each reading with the baseline and with last week. One reading per session carries about ±5 % noise, so don't over-read a single drop; act on the FATIGUE FLAG (two readings ≥ 5 % under baseline, or three falling in a row) with the jump rule, and relate it to the mat load in the 48 h before.
+- 1RMs: this week's % targets come from the 1RMs in force when the week started. A 1RM rises on its own when a done set estimates higher and never drops by itself. In "Strength & weightlifting" mention any 1RM raised this week and where he stands on Charles' standards (goals, not requirements; never push loads beyond the plan to chase them).
 - Notes ("note:", "earlier notes:", session notes) are the athlete's own words and are true. They can record a substitution (then the logged sets belong to the substitute exercise — compare accordingly), loads he didn't type into the sets (e.g. "2x30kg DB"), pain, technique or equipment. Use them in the analysis, flag issues that repeat across weeks, and answer each note of this week.
 
 Write a detailed weekly analysis in English, in Markdown, using exactly these sections:
@@ -96,8 +99,10 @@ function hrDetail(s: { source: string | null; hrZones: number[] | null; trimp: n
 
 /** Builds the compact text the agent reads for one program week. */
 export async function buildWeekSummary(week: number): Promise<string> {
-  const [settings, allSessions, allSets, allNotes, prevReview] = await Promise.all([
-    getSettings(),
+  // 1RMs in force when the week started (they set this week's % targets) and at its end.
+  const [settings, endOfWeek, allSessions, allSets, allNotes, prevReview] = await Promise.all([
+    getSettings({ beforeWeek: week }),
+    getSettings({ untilWeek: week }),
     getAllSessions(),
     getAllSetLogs(),
     getAllExerciseNotes(),
@@ -116,8 +121,23 @@ export async function buildWeekSummary(week: number): Promise<string> {
   const lines: string[] = [];
 
   lines.push(`# Week ${week} of ${TOTAL_WEEKS} · ${meta?.meso} · starts ${prettyDate(weekStartDate(settings.startDate, week))}`);
+  const rm = (k: OneRmKey, v: number | null) => `${ONE_RM_LIFTS[k].short} ${v == null ? "not set" : fmtOneRm(k, v)}`;
   lines.push(
-    `Athlete: bodyweight ${settings.bodyweight ?? "?"} kg. 1RMs used for % targets: squat ${settings.oneRms.squat ?? "?"}, deadlift ${settings.oneRms.deadlift ?? "?"}, bench ${settings.oneRms.bench ?? "?"}, hang power snatch ${settings.oneRms.hangSnatch ?? "?"}, hang power clean ${settings.oneRms.hangClean ?? "not set"} kg.`,
+    `Athlete: bodyweight ${settings.bodyweight ?? "?"} kg. 1RMs in force at the start of the week (they set the % targets; they only go up — raised by a done set that estimates higher, or typed by hand): ${ONE_RM_KEYS.map((k) => rm(k, settings.oneRms[k])).join(", ")}.`,
+  );
+  const raised = ONE_RM_KEYS.filter((k) => {
+    const end = endOfWeek.oneRmInfo[k];
+    return end.value != null && end.value !== settings.oneRms[k] && end.source === "auto" && end.auto?.week === week;
+  });
+  lines.push(
+    raised.length
+      ? `1RMs raised by sets this week: ${raised.map((k) => `${ONE_RM_LIFTS[k].short} ${fmtOneRm(k, settings.oneRms[k])} → ${fmtOneRm(k, endOfWeek.oneRms[k])} (${sourceText(endOfWeek.oneRmInfo[k].auto!)})`).join("; ")}.`
+      : "1RMs raised by sets this week: none.",
+  );
+  lines.push(
+    `Charles' strength standards (goals to chase, not requirements), end of week: ${standardsProgress(endOfWeek.oneRms, endOfWeek.bodyweight)
+      .map((x) => `${x.label} ${x.pct != null ? `${x.pct}% (${x.mineText} vs goal ${x.goalText})` : `no data (goal ${x.goalText ?? x.target})`}`)
+      .join("; ")}.`,
   );
   lines.push(`Planned jump contacts this week: ${meta?.contacts.total} (A ${meta?.contacts.A}, B ${meta?.contacts.B}, C ${meta?.contacts.C}; drop height: ${meta?.dropHeight}).`);
   const today = todayISO();
@@ -219,7 +239,7 @@ export async function buildWeekSummary(week: number): Promise<string> {
     lines.push(`\n## Plan for week ${week + 1} (${getWeekMeta(week + 1)?.meso}) — main lifts`);
     for (const day of ["A", "B", "C"] as StrengthDay[]) {
       for (const ex of getDayExercises(week + 1, day).filter(isMainLift)) {
-        const target = targetLoad(ex, settings.oneRms);
+        const target = targetLoad(ex, endOfWeek.oneRms);
         lines.push(`- Day ${day}: ${ex.name} ${ex.setsLabel}×${ex.reps} @ ${ex.intensity}${target ? ` (≈${target} kg)` : ""}`);
       }
     }

@@ -14,10 +14,11 @@ export default async function SessionPage({ params }: { params: Promise<{ week: 
   const day = d.toUpperCase() as StrengthDay;
   if (!Number.isInteger(week) || week < 1 || week > TOTAL_WEEKS || !["A", "B", "C"].includes(day)) notFound();
 
-  const settings = await getSettings();
   const session = await getPlannedSession("strength", week, day);
   const exercises = getDayExercises(week, day);
-  const [logs, lastPerf] = await Promise.all([
+  // 1RMs as they stood before this session, so today's own sets don't shift today's targets.
+  const [settings, logs, lastPerf] = await Promise.all([
+    getSettings({ excludeSessionId: session?.id }),
     session ? getSessionLogs(session.id) : Promise.resolve({ sets: [], notes: [] }),
     getLastPerformance([...new Set(exercises.map((e) => e.name))], session?.id),
   ]);
@@ -74,6 +75,7 @@ export default async function SessionPage({ params }: { params: Promise<{ week: 
         initialSets={sets}
         initialNotes={notes}
         lastPerf={lastPerf}
+        oneRms={settings.oneRms}
       />
     </div>
   );

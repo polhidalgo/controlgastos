@@ -1,4 +1,5 @@
 // Mirrors db/migrations/*.sql (the SQL files are the source of truth).
+import type { OneRmKey } from "@/lib/program";
 import { pgTable, uuid, text, numeric, date, timestamp, integer, boolean, primaryKey, unique, jsonb } from "drizzle-orm/pg-core";
 
 export const settings = pgTable("settings", {
@@ -10,6 +11,13 @@ export const settings = pgTable("settings", {
   bench1rm: numeric("bench_1rm", { precision: 6, scale: 1 }),
   hangSnatch1rm: numeric("hang_snatch_1rm", { precision: 6, scale: 1 }),
   hangClean1rm: numeric("hang_clean_1rm", { precision: 6, scale: 1 }),
+  powerClean1rm: numeric("power_clean_1rm", { precision: 6, scale: 1 }),
+  /** Added load (kg on the belt) for one weighted pull-up. */
+  pullUp1rm: numeric("pull_up_1rm", { precision: 6, scale: 1 }),
+  /** Kg per hand for one Bulgarian split squat. */
+  bss1rm: numeric("bss_1rm", { precision: 6, scale: 1 }),
+  /** When each 1RM was last typed by hand: sets saved before it don't count towards the auto 1RM. */
+  oneRmSince: jsonb("one_rm_since").$type<Partial<Record<OneRmKey, string>>>().default({}).notNull(),
   maxHr: integer("max_hr"),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });

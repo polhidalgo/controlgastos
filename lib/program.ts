@@ -3,7 +3,8 @@ import data from "./program-data.json";
 // ─── Types ────────────────────────────────────────────────────────────────────
 
 export type StrengthDay = "A" | "B" | "C";
-export type OneRmKey = "squat" | "deadlift" | "bench" | "hangSnatch" | "hangClean";
+/** 1RMs the app tracks. The first five drive % loads; all of them auto-raise from logged sets (lib/one-rm.ts). */
+export type OneRmKey = "squat" | "deadlift" | "bench" | "hangSnatch" | "hangClean" | "powerClean" | "pullUp" | "bss";
 export type Readiness = "green" | "amber" | "red";
 
 export type Exercise = {
@@ -36,14 +37,6 @@ export type WeekMeta = {
 export const TOTAL_WEEKS = 8;
 export const WEEKS = data.weeks as WeekMeta[];
 export const EXERCISES = data.exercises as Exercise[];
-
-export const ONE_RM_LABELS: Record<OneRmKey, string> = {
-  squat: "Back squat",
-  deadlift: "Deadlift",
-  bench: "Bench press",
-  hangSnatch: "Hang power snatch",
-  hangClean: "Hang power clean",
-};
 
 export const DAY_INFO: Record<StrengthDay, { weekday: string; focus: string }> = {
   A: { weekday: "Monday", focus: "Snatch, contrast squat, bench & pull-ups, RDL, neck isometrics, triceps" },
@@ -237,16 +230,6 @@ export const MESOCYCLES: { name: string; weeks: string; goal: string; mainLifts:
 
 export const ACCESSORY_DOSE =
   "Accessories: M1 3×8–10 at RPE 7–8 · M2 3–4×5–8 at RPE 8–9 · M3 3×4–8 explosive. Rest: main lifts 2–3 min, weightlifting 2 min, supersets 90 s–2 min, accessories 60–90 s.";
-
-/** Charles' strength standards — goals to chase, not requirements. */
-export const STANDARDS: { label: string; target: string; factor: number; ref?: OneRmKey }[] = [
-  { label: "Back squat", target: "2 × bodyweight", factor: 2, ref: "squat" },
-  { label: "Deadlift", target: "2 × bodyweight", factor: 2, ref: "deadlift" },
-  { label: "Bench press", target: "1.5 × bodyweight", factor: 1.5, ref: "bench" },
-  { label: "Weighted pull-up (added load ×5)", target: "+50% bodyweight", factor: 0.5 },
-  { label: "Bulgarian split squat (per hand ×8)", target: "40–50% bodyweight", factor: 0.5 },
-  { label: "Clean", target: "1–1.5 × bodyweight", factor: 1, ref: "hangClean" },
-];
 
 export const WEIGHTLIFTING_GUIDE: { name: string; why: string; video: string }[] = [
   { name: "Hang High Pull", why: "Learn the explosive pull", video: "https://www.youtube.com/shorts/_xavvLZu27U" },

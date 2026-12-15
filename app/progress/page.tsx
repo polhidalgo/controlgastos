@@ -1,5 +1,7 @@
 import Link from "next/link";
-import { getAllSessions, getAllSetLogs } from "@/lib/data";
+import { getAllSessions, getAllSetLogs, getSettings } from "@/lib/data";
+import { fmtOneRm, ONE_RM_KEYS, ONE_RM_LIFTS, sourceText, standardsProgress } from "@/lib/one-rm";
+import StandardsList from "../components/StandardsList";
 import { prettyDate } from "@/lib/dates";
 import { cleanNum, contactsDone, e1rm, exerciseByKey, repCount, tonnage, type LoggedSet } from "@/lib/metrics";
 import { isMainLift, TOTAL_WEEKS, WEEKS } from "@/lib/program";
@@ -9,7 +11,7 @@ import ProgressCharts, { type LiftSeries, type WeekPoint, type SessionPoint } fr
 export const dynamic = "force-dynamic";
 
 export default async function ProgressPage() {
-  const [sessions, setRows] = await Promise.all([getAllSessions(), getAllSetLogs()]);
+  const [sessions, setRows, settings] = await Promise.all([getAllSessions(), getAllSetLogs(), getSettings()]);
   const strength = sessions.filter((s) => s.kind === "strength");
   const logged: (LoggedSet & { sessionId: string })[] = setRows.map((s) => ({
     sessionId: s.sessionId,
@@ -82,6 +84,32 @@ export default async function ProgressPage() {
         <Stat label="Avg session RPE" value={avgRpe} unit="/10" art="sphere" featured />
         <Stat label="Jump contacts" value={String(totalContacts)} unit="total" art="box" />
       </div>
+
+      <section className="card p-5 md:p-6">
+        <div className="flex items-center justify-between gap-3 mb-1">
+          <h2 className="text-xl font-extrabold tracking-tight">1RM &amp; standards</h2>
+          <Link href="/settings" className="pill !py-1.5 !px-3.5 text-xs min-h-9">Edit</Link>
+        </div>
+        <p className="text-sm mb-3" style={{ color: "var(--muted)" }}>Raised by your sets, never lowered on their own.</p>
+        <ul className="grid md:grid-cols-2 md:gap-x-8 divide-y md:divide-y-0" style={{ borderColor: "var(--border)" }}>
+          {ONE_RM_KEYS.map((k) => {
+            const info = settings.oneRmInfo[k];
+            return (
+              <li key={k} className="py-2.5 text-sm" style={{ borderColor: "var(--border)" }}>
+                <div className="flex justify-between gap-3">
+                  <span className="font-semibold">{ONE_RM_LIFTS[k].label}</span>
+                  <span className="font-extrabold tabular-nums shrink-0">{fmtOneRm(k, info.value)}</span>
+                </div>
+                {info.source === "auto" && info.auto && (
+                  <p className="text-xs mt-0.5 font-semibold" style={{ color: "#0b7a4f" }}>↑ {sourceText(info.auto)}</p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+        <h3 className="font-extrabold mt-5 mb-3">Charles&apos; standards</h3>
+        <StandardsList rows={standardsProgress(settings.oneRms, settings.bodyweight)} />
+      </section>
 
       <ProgressCharts lifts={[...lifts.values()]} weeks={weeks} sessions={perSession} />
 

@@ -11,7 +11,9 @@ import { AUTH_COOKIE, authToken, safeNext } from "./auth";
 import { generateWeeklyReview } from "./review";
 import { importWorkout, resolveTarget } from "./workout-import";
 import { FitImportError } from "./fit-import";
-import type { Readiness, StrengthDay } from "./program";
+import type { OneRmKey, Readiness, StrengthDay } from "./program";
+import { getSettings } from "./data";
+import { ONE_RM_KEYS } from "./one-rm";
 
 const numOrNull = (v: FormDataEntryValue | number | string | null | undefined) => {
   if (v == null || v === "") return null;
@@ -212,14 +214,32 @@ export async function rateSession(sessionId: string, rpe: number) {
 // ─── Settings ─────────────────────────────────────────────────────────────────
 
 export async function saveSettings(formData: FormData) {
+  const current = await getSettings();
+  // A 1RM field shows the 1RM in force. Leaving it as shown keeps it auto-raising from your sets; typing a
+  // different number makes that the new base and drops older sets (a reset after a wrong entry or a swap).
+  const now = new Date().toISOString();
+  const since = { ...current.oneRmSince };
+  const manual = Object.fromEntries(ONE_RM_KEYS.map((k) => [k, current.oneRmInfo[k].manual])) as Record<OneRmKey, number | null>;
+  for (const k of ONE_RM_KEYS) {
+    const typed = numOrNull(formData.get(k));
+    const shown = current.oneRms[k];
+    if (typed === shown || (typed != null && shown != null && Math.abs(typed - shown) < 0.05)) continue;
+    manual[k] = typed;
+    since[k] = now;
+  }
+  const str = (n: number | null) => (n == null ? null : String(n));
   const values = {
     startDate: strOrNull(formData.get("startDate")) ?? "2026-12-14",
     bodyweight: strOrNull(formData.get("bodyweight")),
-    squat1rm: strOrNull(formData.get("squat")),
-    deadlift1rm: strOrNull(formData.get("deadlift")),
-    bench1rm: strOrNull(formData.get("bench")),
-    hangSnatch1rm: strOrNull(formData.get("hangSnatch")),
-    hangClean1rm: strOrNull(formData.get("hangClean")),
+    squat1rm: str(manual.squat),
+    deadlift1rm: str(manual.deadlift),
+    bench1rm: str(manual.bench),
+    hangSnatch1rm: str(manual.hangSnatch),
+    hangClean1rm: str(manual.hangClean),
+    powerClean1rm: str(manual.powerClean),
+    pullUp1rm: str(manual.pullUp),
+    bss1rm: str(manual.bss),
+    oneRmSince: since,
     maxHr: numOrNull(formData.get("maxHr")),
     updatedAt: new Date(),
   };

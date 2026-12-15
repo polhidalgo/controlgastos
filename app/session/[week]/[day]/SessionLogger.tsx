@@ -30,8 +30,10 @@ import {
   WARMUP_BLOCK,
   type Exercise,
   type Readiness,
+  type OneRmKey,
   type StrengthDay,
 } from "@/lib/program";
+import { fmtOneRm, ONE_RM_LIFTS, oneRmKeyFor, setE1rm } from "@/lib/one-rm";
 
 export type SetState = { weightKg: string; reps: string; rpe: string; done: boolean };
 
@@ -58,6 +60,8 @@ type Props = {
   initialSets: Record<string, SetState>;
   initialNotes: Record<string, string>;
   lastPerf: Record<string, LastPerformance>;
+  /** 1RMs in force before this session (so its own sets don't move today's targets). */
+  oneRms: Partial<Record<OneRmKey, number | null>>;
 };
 
 const EMPTY: SetState = { weightKg: "", reps: "", rpe: "", done: false };
@@ -70,6 +74,12 @@ const newId = (): string => {
   const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
   return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
 };
+/** Column label for the load: "+kg" on weighted pull-ups, "kg/hand" on Bulgarians, else "kg". */
+const loadUnit = (ex: Exercise) => {
+  const key = oneRmKeyFor(ex.name);
+  return key ? ONE_RM_LIFTS[key].unit : "kg";
+};
+
 const toNum = (v: string) => {
   if (v.trim() === "") return null;
   const n = Number(v.replace(",", "."));
@@ -216,6 +226,24 @@ export default function SessionLogger(props: Props) {
     return w != null ? String(w) : "";
   };
 
+  /** Best 1RM estimate from this exercise's done sets, when it beats the 1RM in force. */
+  const newOneRm = (ex: Exercise) => {
+    const key = oneRmKeyFor(ex.name);
+    if (!key) return null;
+    const bodyweight = toNum(session?.bodyweight ?? "") ?? props.defaultBodyweight;
+    let best: number | null = null;
+    for (let n = 1; n <= setCount(ex); n++) {
+      const st = sets[`${ex.key}#${n}`];
+      if (!st?.done) continue;
+      const est = setE1rm(key, { weightKg: toNum(st.weightKg), reps: st.reps, rpe: toNum(st.rpe) }, bodyweight);
+      if (est != null && (best == null || est > best)) best = est;
+    }
+    if (best == null) return null;
+    const value = Math.floor(best * 2) / 2;
+    const was = props.oneRms[key] ?? null;
+    return was == null || value > was ? { key, value, was } : null;
+  };
+
   const toggleDone = (ex: Exercise, n: number) => {
     const cur = sets[`${ex.key}#${n}`] ?? EMPTY;
     if (cur.done) return update(ex, n, { done: false }, true);
@@ -322,7 +350,7 @@ export default function SessionLogger(props: Props) {
                         <div className="space-y-1.5 pt-1">
                           <div className="grid grid-cols-[1.75rem_1fr_1fr_4rem_2.75rem] gap-2 text-[11px] font-bold" style={{ color: "var(--muted)" }}>
                             <span>Set</span>
-                            <span className="text-center">{tracksLoad(ex) ? "kg" : ""}</span>
+                            <span className="text-center">{tracksLoad(ex) ? loadUnit(ex) : ""}</span>
                             <span className="text-center">Reps</span>
                             <span className="text-center">RPE</span>
                             <span />
@@ -373,6 +401,15 @@ export default function SessionLogger(props: Props) {
                               </div>
                             );
                           })}
+                          {(() => {
+                            const up = newOneRm(ex);
+                            return up ? (
+                              <p className="text-xs font-bold rounded-xl px-3 py-2 mt-1" style={{ background: "#e3f5ec", color: "#0b7a4f" }}>
+                                ↑ New {ONE_RM_LIFTS[up.key].short} 1RM: {fmtOneRm(up.key, up.value)}
+                                {up.was != null ? ` (was ${fmtOneRm(up.key, up.was)})` : ""} · next sessions&apos; loads use it
+                              </p>
+                            ) : null;
+                          })()}
                           <div className="flex items-center gap-2 pt-2">
                             <button type="button" className="pill !py-1.5 !px-3.5 text-xs min-h-9" onClick={() => setExtraSets((p) => ({ ...p, [ex.key]: (p[ex.key] ?? 0) + 1 }))}>
                               + Set

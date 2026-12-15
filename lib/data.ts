@@ -3,30 +3,82 @@ import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "@/db";
 import { exerciseNotes, sessions, setLogs, settings, weeklyReviews, type Session, type SetLog } from "@/db/schema";
 import type { OneRmKey } from "./program";
+import { computeOneRms, ONE_RM_EXERCISES, ONE_RM_KEYS, type OneRmInfo, type OneRmSetRow } from "./one-rm";
 
 export type AppSettings = {
   startDate: string;
   bodyweight: number | null;
   /** Max heart rate used for the HR zones of imported workouts. */
   maxHr: number | null;
+  /** 1RMs in force: the typed number, raised by any logged set that estimates higher (never lowered). */
   oneRms: Record<OneRmKey, number | null>;
+  oneRmInfo: Record<OneRmKey, OneRmInfo>;
+  /** When each 1RM was last typed (sets saved before it don't count). */
+  oneRmSince: Partial<Record<OneRmKey, string>>;
 };
 
 const num = (v: string | null | undefined) => (v == null || v === "" ? null : Number(v));
 
-export async function getSettings(): Promise<AppSettings> {
-  const [row] = await db.select().from(settings).where(eq(settings.id, 1));
+export type OneRmScope = {
+  /** Leave this session out, so a session's own sets don't move its targets while you log it. */
+  excludeSessionId?: string;
+  /** Only sets from weeks before this one (the 1RMs in force when that week started). */
+  beforeWeek?: number;
+  /** Only sets up to this week. */
+  untilWeek?: number;
+};
+
+/** Done sets of the lifts that have a 1RM, with what computeOneRms needs. */
+export async function getOneRmSets(): Promise<OneRmSetRow[]> {
+  const rows = await db
+    .select({ log: setLogs, date: sessions.date, week: sessions.week, day: sessions.day, bodyweight: sessions.bodyweight })
+    .from(setLogs)
+    .innerJoin(sessions, eq(setLogs.sessionId, sessions.id))
+    .where(and(inArray(setLogs.exerciseName, ONE_RM_EXERCISES), eq(setLogs.done, true), eq(sessions.kind, "strength")));
+  return rows.map((r) => ({
+    exerciseName: r.log.exerciseName,
+    weightKg: num(r.log.weightKg),
+    reps: r.log.reps,
+    rpe: num(r.log.rpe),
+    done: r.log.done,
+    sessionId: r.log.sessionId,
+    week: r.week,
+    day: r.day,
+    date: r.date,
+    bodyweight: num(r.bodyweight),
+    updatedAt: r.log.updatedAt.toISOString(),
+  }));
+}
+
+export const scopeSets = (sets: OneRmSetRow[], scope: OneRmScope = {}) =>
+  sets.filter(
+    (s) =>
+      s.sessionId !== scope.excludeSessionId &&
+      (scope.beforeWeek == null || s.week < scope.beforeWeek) &&
+      (scope.untilWeek == null || s.week <= scope.untilWeek),
+  );
+
+export async function getSettings(scope: OneRmScope = {}): Promise<AppSettings> {
+  const [[row], sets] = await Promise.all([db.select().from(settings).where(eq(settings.id, 1)), getOneRmSets()]);
+  const bodyweight = num(row?.bodyweight);
+  const manual: Record<OneRmKey, number | null> = {
+    squat: num(row?.squat1rm),
+    deadlift: num(row?.deadlift1rm),
+    bench: num(row?.bench1rm),
+    hangSnatch: num(row?.hangSnatch1rm),
+    hangClean: num(row?.hangClean1rm),
+    powerClean: num(row?.powerClean1rm),
+    pullUp: num(row?.pullUp1rm),
+    bss: num(row?.bss1rm),
+  };
+  const oneRmInfo = computeOneRms(manual, row?.oneRmSince ?? {}, scopeSets(sets, scope), bodyweight);
   return {
     startDate: row?.startDate ?? "2026-12-14",
-    bodyweight: num(row?.bodyweight),
+    bodyweight,
     maxHr: row?.maxHr ?? null,
-    oneRms: {
-      squat: num(row?.squat1rm),
-      deadlift: num(row?.deadlift1rm),
-      bench: num(row?.bench1rm),
-      hangSnatch: num(row?.hangSnatch1rm),
-      hangClean: num(row?.hangClean1rm),
-    },
+    oneRms: Object.fromEntries(ONE_RM_KEYS.map((k) => [k, oneRmInfo[k].value])) as Record<OneRmKey, number | null>,
+    oneRmInfo,
+    oneRmSince: row?.oneRmSince ?? {},
   };
 }
 

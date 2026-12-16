@@ -58,6 +58,8 @@ export type LiftDef = {
   kind: (typeof LIFT_KINDS)[number];
   /** Exercises whose done sets raise this 1RM. */
   exercises: string[];
+  /** Variants of the lift (dumbbells, incline, front squat…): same family, but they never set the 1RM. */
+  related?: string[];
 };
 export type StandardDef = {
   label: string;

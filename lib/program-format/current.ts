@@ -21,9 +21,17 @@ import { FORMAT_VERSION, type ExerciseType, type LiftDef, type ProgramDefinition
 
 /** The 1RMs of the built-in program (they were fixed in lib/one-rm.ts before programs were importable). */
 export const BUILT_IN_LIFTS: LiftDef[] = [
-  { key: "squat", name: "Back squat", short: "squat", unit: "kg", kind: "strength", exercises: ["Back Squat", "Back Squat w/2 second Pause at bottom"] },
-  { key: "deadlift", name: "Deadlift", short: "deadlift", unit: "kg", kind: "strength", exercises: ["Barbell Deadlift"] },
-  { key: "bench", name: "Bench press", short: "bench", unit: "kg", kind: "strength", exercises: ["Barbell Bench", "Bench Press w/2 second pause"] },
+  { key: "squat", name: "Back squat", short: "squat", unit: "kg", kind: "strength", exercises: ["Back Squat", "Back Squat w/2 second Pause at bottom"], related: ["Front Squat with Straps", "Zercher Squat"] },
+  { key: "deadlift", name: "Deadlift", short: "deadlift", unit: "kg", kind: "strength", exercises: ["Barbell Deadlift"], related: ["Trap Bar Deadlifts", "Romanian Deadlift w/tempo", "Snatch Grip RDL"] },
+  {
+    key: "bench",
+    name: "Bench press",
+    short: "bench",
+    unit: "kg",
+    kind: "strength",
+    exercises: ["Barbell Bench", "Bench Press w/2 second pause"],
+    related: ["Dumbbell Bench", "Incline Bench Press", "Dumbbell Incline Bench Press", "High Incline DB Bench"],
+  },
   {
     key: "hangSnatch",
     name: "Hang power snatch",
@@ -42,7 +50,7 @@ export const BUILT_IN_LIFTS: LiftDef[] = [
     kind: "bodyweight",
     exercises: ["Weighted Pull Ups", "Pull Up - neutral/weighted", "Chest To Bar Pull Up"],
   },
-  { key: "bss", name: "Bulgarian split squat", short: "Bulgarian split squat", unit: "kg/hand", kind: "strength", exercises: ["Bulgarian Split Squat"] },
+  { key: "bss", name: "Bulgarian split squat", short: "Bulgarian split squat", unit: "kg/hand", kind: "strength", exercises: ["Bulgarian Split Squat"], related: ["Zercher Split Squat", "Deficit Reverse Lunge | High Box"] },
 ];
 
 /** Block names of the current program → the standard exercise types (same app behaviour). */
@@ -143,7 +151,7 @@ function buildCurrentProgramDefinition(): ProgramDefinition {
       video: e.video,
       contactsPerSet: e.contactsPerSet,
     })),
-    lifts: BUILT_IN_LIFTS.map((l) => ({ ...l, exercises: [...l.exercises] })),
+    lifts: BUILT_IN_LIFTS.map((l) => ({ ...l, exercises: [...l.exercises], related: [...(l.related ?? [])] })),
     standards: [
       { label: "Back squat", target: "2 × bodyweight", goal: 2, rangeFrom: null, rangeTo: null, reps: 1, lifts: ["squat"] },
       { label: "Deadlift", target: "2 × bodyweight", goal: 2, rangeFrom: null, rangeTo: null, reps: 1, lifts: ["deadlift"] },

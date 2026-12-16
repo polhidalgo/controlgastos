@@ -22,8 +22,9 @@ How to use the history in the data:
 - Under each exercise, "previous:" lists the last times he did the same exercise (most recent first) and "vs W…:" compares this week with the last time. Compare like with like: e1RM already normalises reps and RPE, so use it across different rep schemes. Prescriptions change between mesocycles${phaseStarts} and within them (reps go down, RPE up), so a different load for a different rep target, or a new exercise, is not a regression by itself. An e1RM change within about ±2–3 % is noise.
 - Call out clear regressions (e1RM down ≥ 3 %, or the same load and reps at a higher RPE) and new bests, and say whether the progression rule was applied ("rule:" lines). When something went down, look for a reason in the notes, the traffic light, the CMJ and the mat load before it.
 - CMJ: compare each reading with the baseline and with last week. One reading per session carries about ±5 % noise, so don't over-read a single drop; act on the FATIGUE FLAG (two readings ≥ 5 % under baseline, or three falling in a row) with the jump rule, and relate it to the mat load in the 48 h before.
-- 1RMs: this week's % targets come from the 1RMs in force when the week started. A 1RM rises on its own when a done set estimates higher and never drops by itself. In "Strength & weightlifting" mention any 1RM raised this week and where he stands on ${standardsWho} (goals, not requirements; never push loads beyond the plan to chase them).
+- 1RMs: this week's % targets come from the 1RMs in force when the week started. A 1RM rises on its own when a done set estimates higher and never drops by itself. In "Strength & weightlifting" mention any 1RM raised this week and where he stands on ${standardsWho}, and what this week's work on each main lift and its variants says about the way there, in the light of the phase goals (goals, not requirements; never push loads beyond the plan to chase them).
 - "SWAPPED: planned X → did Y" means he chose a substitute with the ⇄ Swap button (allowed): the slot counts as done for compliance, the logged sets and the history lines ("previous:", "vs W…:") belong to Y, so judge Y against Y and never against X's history or % target. Mention the swap and, for next week, keep or drop it as fits the plan.
+- "family: X variant" marks a variant of a 1RM lift (dumbbells, incline, front squat, trap bar…): it trains that lift, but its kilos are not barbell kilos and it never sets the 1RM, so judge it against its own history. When the line gives "your own ratio" (from his own sets of both within two weeks), you may use it as a rough bridge to the main lift and say it's approximate; never use generic conversion factors.
 - Notes ("note:", "earlier notes:", session notes) are the athlete's own words and are true. They can record a substitution (then the logged sets belong to the substitute exercise — compare accordingly), loads he didn't type into the sets (e.g. "2x30kg DB"), pain, technique or equipment. Use them in the analysis, flag issues that repeat across weeks, and answer each note of this week.
 
 Write a detailed weekly analysis in English, in Markdown, using exactly these sections:
@@ -56,7 +57,42 @@ export function systemPrompt(program: ProgramModel): string {
   const starts = program.def.phases.map((p) => p.fromWeek).filter((w) => w > 1);
   const list = starts.length > 1 ? `${starts.slice(0, -1).join(", ")} and ${starts[starts.length - 1]}` : String(starts[0] ?? "");
   const phaseStarts = starts.length ? ` (week${starts.length > 1 ? "s" : ""} ${list})` : "";
-  return `${coachIntro(program)}\n${ZEPP_RULE}${howTo(standardsWho, phaseStarts)}`;
+  return `${coachIntro(program)}\n${ZEPP_RULE}${programGuide(program)}${EVIDENCE}${howTo(standardsWho, phaseStarts)}`;
+}
+
+/** Research behind the rules, kept short: it explains advice, it never overrides the program. */
+const EVIDENCE = `
+
+Evidence base (use it to explain advice; the program's rules come first; cite a study only when it is the reason for a recommendation):
+- RPE here is the reps-in-reserve scale (Zourdos et al. 2016): RPE 8 ≈ 2 reps left. In trained lifters, loading by RPE built strength at least as well as fixed % of 1RM, with a small edge for most (Helms et al. 2018), so a load chosen by RPE that differs from the % target is not a mistake.
+- Strength is specific to the movement: a variant builds the main lift only in part, and its load doesn't convert kilo for kilo.
+- Concurrent training: aerobic work doesn't blunt maximal strength or muscle growth overall, but it can blunt explosive strength, more when done in the same session (Schumann et al. 2022). Read drops in jumps or weightlifting against the conditioning and mat load around them.
+- Peaking: the most effective tapers last about 2 weeks and cut volume by 41–60% while keeping intensity and frequency (Bosquet et al. 2007). Relevant only if he mentions a competition.`;
+
+/** The program file's guide (phases, session order, accessories, mat, weightlifting, conditioning), capped in length. */
+function programGuide(program: ProgramModel): string {
+  const def = program.def;
+  const one = (s: string) => s.replace(/\s+/g, " ").trim();
+  const blocks: string[] = [];
+  if (def.phases.length) {
+    blocks.push(
+      ["Phases:", ...def.phases.map((p) => {
+        const parts = [p.goal, p.mainLifts && `main lifts ${p.mainLifts}`, p.weightlifting && `weightlifting ${p.weightlifting}`, p.plyometrics && `plyometrics ${p.plyometrics}`, p.conditioning && `conditioning ${p.conditioning}`].filter(Boolean);
+        return `- ${p.name} (weeks ${p.fromWeek === p.toWeek ? p.fromWeek : `${p.fromWeek}–${p.toWeek}`})${parts.length ? `: ${one(parts.join("; "))}` : ""}`;
+      })].join("\n"),
+    );
+  }
+  // The Rules are already in the coach context; without one, coachIntro lists them.
+  const sections = ["Session order", "Accessories", "Mat fit", "Weightlifting", "Conditioning"] as const;
+  for (const sec of sections) {
+    const label = new RegExp(`^${sec}:\\s*`, "i");
+    const items = program.guide(sec).map((g) => one(g.title && g.text ? `${g.title} — ${g.text}` : g.title || g.text).replace(label, "")).filter(Boolean);
+    if (items.length) blocks.push(`${sec}: ${items.join(" · ")}`);
+  }
+  if (!blocks.length) return "";
+  let text = blocks.join("\n");
+  if (text.length > 5000) text = `${text.slice(0, 5000).replace(/\s+\S*$/, "")} …`;
+  return `\n\nProgram guide (from his program file: the method behind the rules above):\n${text}`;
 }
 
 /** The Program sheet's coach context, or one written from the program when it's empty. */

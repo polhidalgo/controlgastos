@@ -103,6 +103,7 @@ export class ProgramModel {
   private readonly byKey: Map<string, Exercise>;
   private readonly byName: Map<string, Exercise>;
   private readonly liftByExercise: Map<string, LiftDef>;
+  private readonly liftByVariant: Map<string, LiftDef>;
 
   constructor(
     readonly id: string,
@@ -136,6 +137,7 @@ export class ProgramModel {
     this.byName = new Map();
     for (const e of this.exercises) if (!this.byName.has(e.name)) this.byName.set(e.name, e);
     this.liftByExercise = new Map(def.lifts.flatMap((l) => l.exercises.map((n) => [n, l] as const)));
+    this.liftByVariant = new Map(def.lifts.flatMap((l) => (l.related ?? []).map((n) => [n, l] as const)));
   }
 
   get name() {
@@ -231,6 +233,11 @@ export class ProgramModel {
 
   liftFor(exerciseName: string): LiftDef | null {
     return this.liftByExercise.get(exerciseName) ?? null;
+  }
+
+  /** The 1RM lift an exercise is a variant of (same family, never sets the 1RM). */
+  variantOf(exerciseName: string): LiftDef | null {
+    return this.liftByExercise.has(exerciseName) ? null : (this.liftByVariant.get(exerciseName) ?? null);
   }
 
   lift(key: string): LiftDef | undefined {

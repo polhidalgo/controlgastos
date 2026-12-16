@@ -115,6 +115,13 @@ export const SHEETS: Record<
       { key: "unit", header: "Unit", aliases: ["Unidad"], width: 9, help: "kg, +kg (added load) or kg/hand.", required: true },
       { key: "kind", header: "Kind", aliases: ["Tipo"], width: 14, help: "strength, weightlifting (reps only) or bodyweight (pull-ups, dips).", required: true },
       { key: "exercises", header: "Counts from", aliases: ["Ejercicios que cuentan"], width: 60, help: "Exercise names, one per line or separated by ;", required: true },
+      {
+        key: "related",
+        header: "Variants",
+        aliases: ["Related exercises", "Variantes", "Ejercicios relacionados"],
+        width: 60,
+        help: "Optional. Variants that train this lift but don't set its 1RM (DB bench, incline, front squat…). The weekly review reads them as the same family. One per line or separated by ;",
+      },
     ],
   },
   standards: {

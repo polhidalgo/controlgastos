@@ -120,11 +120,47 @@ export function exerciseContext(
     if (cur) out.push(`  vs ${tag(earlier[earlier.length - 1])}: ${compare(cur, earlier[earlier.length - 1], earlier, program)}`);
   }
 
+  const fam = familyLine(real, session, occurrences, program);
+  if (fam) out.push(fam);
+
   const pastNotes = notes
     .filter((n) => n.sessionId !== session.id && nameOf(n.sessionId, n.exerciseKey) === real && order(n) < order(session))
     .slice(-2);
   if (pastNotes.length) out.push(`  earlier notes: ${pastNotes.map((n) => `${tag(n)} "${n.note}"`).join(" · ")}`);
   return out;
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * For a variant of a 1RM lift (dumbbell bench for bench…): which family it belongs to, and the athlete's own
+ * ratio to the main lift when both were done within 14 days of each other — never a generic conversion.
+ */
+export function familyLine(
+  name: string,
+  session: { id: string; date: string; day: string | null },
+  occurrences: Map<string, Occurrence[]>,
+  program: ProgramModel,
+): string | null {
+  const lift = program.variantOf(name);
+  if (!lift) return null;
+  const upTo = (o: Occurrence) => o.sessionId === session.id || order(o) < order(session);
+  const variant = (occurrences.get(name) ?? []).filter((o) => upTo(o) && o.bestE1rm != null);
+  const main = lift.exercises.flatMap((n) => occurrences.get(n) ?? []).filter((o) => upTo(o) && o.bestE1rm != null);
+  let ratio: string | null = null;
+  if (lift.kind === "strength") {
+    for (const v of [...variant].reverse()) {
+      const near = main
+        .map((m) => ({ m, gap: Math.abs(Date.parse(m.date) - Date.parse(v.date)) }))
+        .filter((x) => x.gap <= 14 * DAY_MS)
+        .sort((a, b) => a.gap - b.gap)[0]?.m;
+      if (near) {
+        ratio = `your own ratio: e1RM ${v.bestE1rm} kg = ${(v.bestE1rm! / near.bestE1rm!).toFixed(2)}× the ${lift.short} e1RM of ${near.bestE1rm} kg (${tag(v)} vs ${tag(near)})`;
+        break;
+      }
+    }
+  }
+  return `  family: ${lift.name} variant${ratio ? `; ${ratio}` : ""}`;
 }
 
 export function compare(cur: Occurrence, prev: Occurrence, earlier: Occurrence[], program: ProgramModel): string {

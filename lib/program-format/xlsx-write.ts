@@ -104,7 +104,7 @@ export function buildWorkbook(def: ProgramDefinition | null, progression: Progre
   dropdown(ex, colIndex(SHEETS.exercises, "lift"), "Lifts!$A$2:$A$60", exRows);
   ex.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: SHEETS.exercises.cols.length } };
 
-  const lifts = tableSheet(wb, SHEETS.lifts, (def?.lifts ?? []).map((l) => ({ ...l, exercises: l.exercises.join("\n") })));
+  const lifts = tableSheet(wb, SHEETS.lifts, (def?.lifts ?? []).map((l) => ({ ...l, exercises: l.exercises.join("\n"), related: (l.related ?? []).join("\n") })));
   dropdown(lifts, colIndex(SHEETS.lifts, "unit"), "Lists!$D$2:$D$4", 60);
   dropdown(lifts, colIndex(SHEETS.lifts, "kind"), "Lists!$E$2:$E$4", 60);
   tableSheet(wb, SHEETS.standards, (def?.standards ?? []).map((s) => ({ ...s, lifts: s.lifts.join("; ") })));
@@ -315,7 +315,7 @@ function instructions(wb: ExcelJS.Workbook) {
     ["Exercises", "El programa. Week acepta un número, un rango (1-3) o una lista (1,2,5) para repetir la fila. Order: 1, 2, 3…; el mismo número con letra (4a, 4b) es una superserie. % 1RM (80% o 0,8) necesita 1RM lift."],
     ["Type", "Warm-up: solo se marca. Weightlifting: lleva kg, cuenta como básico, en día rojo solo técnica. Main: kg, básico, ámbar −1 serie, rojo se salta. Jump: sin kg, suma contactos; si tiene contactos, ámbar −1 serie; rojo se salta. Power: kg, rojo se salta. Accessory: kg."],
     ["Nombres", "Usa siempre el mismo nombre para el mismo ejercicio: el historial (Last time), el ⇄ Swap y los 1RM siguen al nombre, también entre programas."],
-    ["Lifts", "Los 1RM que sigue la app (clave corta, p. ej. squat). Solo suben: con tus series de los ejercicios de Counts from o a mano en Settings. Las claves se mantienen entre programas."],
+    ["Lifts", "Los 1RM que sigue la app (clave corta, p. ej. squat). Solo suben: con tus series de los ejercicios de Counts from o a mano en Settings. Las claves se mantienen entre programas. En Variants (opcional) pon las variantes del levantamiento (mancuernas, inclinado, front squat…): no cambian el 1RM, pero el agente las lee como la misma familia."],
     ["Standards", "Opcional: estándares de fuerza como × peso corporal (Goal × BW), con repeticiones y los 1RM que cuentan."],
     ["Conditioning / Protocols", "Opcional: la sesión de acondicionamiento de cada semana y los protocolos por código."],
     ["Guide", "Opcional: textos de la guía por sección (Rules, Session order, Mat fit, Accessories, Weightlifting, Conditioning)."],

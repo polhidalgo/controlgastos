@@ -249,6 +249,7 @@ export async function parseProgramWorkbook(data: ArrayBuffer | Uint8Array): Prom
     return {
       row: r.row, key, name: r.text("name"), short: r.text("short") || r.text("name").toLowerCase(), unit: unit ?? "kg", kind: kind ?? "strength",
       exercises: r.text("exercises").split(/\n|;/).map((x) => x.trim()).filter(Boolean),
+      related: r.text("related").split(/\n|;/).map((x) => x.trim()).filter(Boolean),
     };
   });
   const liftKeys = new Set<string>();
@@ -308,6 +309,13 @@ export async function parseProgramWorkbook(data: ArrayBuffer | Uint8Array): Prom
   for (let w = 1; w <= W; w++) if (E.present && !exercises.some((e) => e.week === w)) warn(E.sheet, `Week ${w} has no exercises.`);
   const names = new Set(exercises.map((e) => e.name));
   for (const l of lifts) for (const x of l.exercises) if (!names.has(x)) warn(L.sheet, `"${x}" isn't an exercise of this program (it will only count if you swap to it).`, l.row, "Counts from");
+  for (const l of lifts) {
+    for (const x of l.related) {
+      if (l.exercises.includes(x)) warn(L.sheet, `"${x}" is in Counts from already; as a variant it is ignored.`, l.row, "Variants");
+      else if (!names.has(x)) warn(L.sheet, `"${x}" isn't an exercise of this program (it will only count if you swap to it).`, l.row, "Variants");
+    }
+    l.related = l.related.filter((x) => !l.exercises.includes(x));
+  }
 
   // Standards
   const ST = table("standards", false);

@@ -39,7 +39,7 @@ Write a detailed weekly analysis in English, in Markdown, using exactly these se
 
 Guidelines:
 - Use only the data provided. If something wasn't logged, say so briefly instead of guessing.
-- Sessions marked "still to come" haven't happened yet: they are not missed and don't count against compliance (compliance = what was done out of what was planned up to today). Jump contacts are planned per day; compare each day with its own target.
+- A review can be written mid-week. Only sessions marked "NOT DONE" were missed. "still to come", "planned today, not logged yet" and "not done yet — can still be caught up this week" are not missed and don't count against compliance (compliance = what was done out of what is already over); mention catch-ups as pending, with when they fit. Jump contacts are planned per day; compare each day with its own target.
 - Quote notes faithfully and don't attribute to a note anything it doesn't say.
 - Stay inside the program: never add exercises, sets or jump contacts beyond the plan (the planned contacts are a ceiling). Your levers are the program's own: load (repeat / +2.5–3 kg / reduce), dropping sets or contacts, swapping optional conditioning for rest, and substitutions he already chose.
 - Give kg only where there is data (a logged load or a ≈kg target in the plan). If a lift has neither, write "work up by RPE" — never estimate a % of a 1RM that isn't set.
@@ -208,7 +208,21 @@ export async function buildWeekSummary(week: number): Promise<string> {
     );
   }
   const today = todayISO();
-  lines.push(`Review written on ${prettyDate(today)}. Anything planned after today hasn't happened yet.`);
+  const weekEnd = weekDayDate(settings.startDate, week, 6);
+  lines.push(
+    today < weekEnd
+      ? `Review written on ${prettyDate(today)}, mid-week (the week ends ${prettyDate(weekEnd)}). Sessions can still be done later in the week.`
+      : `Review written on ${prettyDate(today)}. The week is over.`,
+  );
+  /** A planned day without a log: missed only once the week is over; today's and earlier ones can still happen. */
+  const notLogged = (planned: string) =>
+    planned > today
+      ? `still to come (planned ${prettyDate(planned)})`
+      : planned === today
+        ? "planned today, not logged yet"
+        : today < weekEnd
+          ? `not done yet — can still be caught up this week (planned ${prettyDate(planned)})`
+          : "NOT DONE";
 
   // Strength days
   let strengthLoad = 0;
@@ -217,7 +231,7 @@ export async function buildWeekSummary(week: number): Promise<string> {
     const session = weekSessions.find((s) => s.kind === "strength" && s.day === day);
     if (!session) {
       const planned = weekDayDate(settings.startDate, week, Math.max(0, program.offsetOf(day)));
-      lines.push(planned > today ? `\n## ${sessionName(day)} — still to come (planned ${prettyDate(planned)})` : `\n## ${sessionName(day)} — NOT DONE`);
+      lines.push(`\n## ${sessionName(day)} — ${notLogged(planned)}`);
       continue;
     }
     const sets = allSets.filter((s) => s.sessionId === session.id).map(toLogged);
@@ -271,9 +285,7 @@ export async function buildWeekSummary(week: number): Promise<string> {
       lines.push(
         s
           ? `- ${day}: ${prettyDate(s.date)} · "${s.protocol ?? "?"}" · ${s.durationMin ?? "?"} min · avg HR ${s.avgHr ?? "?"} · max HR ${s.maxHr ?? "?"} · RPE ${cleanNum(s.sessionRpe) ?? "?"}${hrDetail(s)}${s.notes ? ` · notes: ${s.notes}` : ""}`
-          : condDate > today
-            ? `- ${day}: still to come (planned ${prettyDate(condDate)})`
-            : `- ${day}: not done`,
+          : `- ${day}: ${notLogged(condDate) === "NOT DONE" ? "not done" : notLogged(condDate)}`,
       );
     }
   }

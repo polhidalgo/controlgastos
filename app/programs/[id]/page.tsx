@@ -10,6 +10,7 @@ import { prettyDate, programWeek, todayISO, WEEKDAYS } from "@/lib/dates";
 import { isMainLift, isWarmup } from "@/lib/program-model";
 import { standardResults } from "@/lib/program-format/standards";
 import { getSettings } from "@/lib/data";
+import { StartProgramButton } from "@/app/components/SyncNotice";
 import ConfirmDelete from "@/app/components/ConfirmDelete";
 import StandardsList from "@/app/components/StandardsList";
 import { Chevron, PageHeader, Toast } from "@/app/components/ui";
@@ -92,7 +93,7 @@ export default async function ProgramPreviewPage({
               <span className="label">Week 1 starts (a Monday)</span>
               <input type="date" name="startDate" className="input" defaultValue={nextMonday(today)} required />
             </label>
-            <button className="btn btn-primary">Start program</button>
+            <StartProgramButton />
           </form>
           <div className="flex flex-wrap items-center gap-3">
             <a href={`/api/program/export?id=${program.id}`} download className="pill text-xs">⬇ Download this file again</a>

@@ -6,20 +6,9 @@ import VideoLink from "@/app/components/VideoLink";
 import CmjVideoSheet from "@/app/components/CmjVideoSheet";
 import SwapSheet, { type CatalogEntry } from "@/app/components/SwapSheet";
 import { Art, CheckIcon } from "@/app/components/ui";
-import { deleteSession } from "@/lib/actions";
-import {
-  enqueue,
-  flush,
-  forgetSession,
-  isLocalOnly,
-  localStart,
-  onIdMap,
-  recordsFor,
-  startAutoSync,
-  subscribe,
-  type MetaPatch,
-  type SyncState,
-} from "@/lib/offline-queue";
+import { deleteStrengthSession } from "@/lib/actions";
+import { confirmed, enqueue, flush, forgetSession, hasOutstanding, restore, subscribe, onAccepted, type SyncState } from "@/lib/offline-queue";
+import { MAX_SETS, MAX_NOTE, newId, type Change, type Edit, type Version } from "@/lib/sync-protocol";
 import { todayISO } from "@/lib/dates";
 import type { LastPerformance } from "@/lib/data";
 import {
@@ -49,6 +38,8 @@ type SessionInfo = {
 };
 
 type Props = {
+  programId: string;
+  renderedAt: number;
   week: number;
   day: string;
   exercises: Exercise[];
@@ -72,15 +63,6 @@ type Props = {
 };
 
 const EMPTY: SetState = { weightKg: "", reps: "", rpe: "", done: false };
-/** UUID v4 made on the phone (randomUUID needs iOS 15.4+; fall back to getRandomValues). */
-const newId = (): string => {
-  if (typeof crypto.randomUUID === "function") return crypto.randomUUID();
-  const b = crypto.getRandomValues(new Uint8Array(16));
-  b[6] = (b[6] & 0x0f) | 0x40;
-  b[8] = (b[8] & 0x3f) | 0x80;
-  const h = [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
-};
 /** Column label for the load: "+kg" on weighted pull-ups, "kg/hand" on Bulgarians, else "kg". */
 const loadUnit = (lifts: LiftConfig[], name: string) => liftForName(lifts, name)?.unit ?? "kg";
 
@@ -89,6 +71,10 @@ const toNum = (v: string) => {
   const n = Number(v.replace(",", "."));
   return Number.isFinite(n) ? n : null;
 };
+const setValue = (s: SetState) => ({
+  weightKg: toNum(s.weightKg), reps: s.reps.trim() || null, rpe: toNum(s.rpe), done: s.done,
+});
+
 /** Planned reps usable as a logged value: "6" → "6", "6/side" → "6/side", "4–6" → "4". */
 const defaultReps = (reps: string) => {
   const m = reps.match(/^(\d+)(?:–\d+)?(\/(side|leg|hand))?$/);
@@ -108,87 +94,72 @@ export default function SessionLogger(props: Props) {
   const [swaps, setSwaps] = useState<Record<string, string>>(props.initialSwaps);
   const [swapFor, setSwapFor] = useState<Exercise | null>(null);
 
-  // Offline-first: changes go to the phone's queue and sync in the background. On load, re-apply what the
-  // phone has for this session (the page may be an older offline copy, or the session started offline).
+  const [ready, setReady] = useState(false);
+  const { programId, week, day } = props;
+  const slot = { programId, week, day };
+
   useEffect(() => {
-    startAutoSync();
-    const unsubscribe = subscribe(setSync);
-    const offMap = onIdMap((map) => setSession((cur) => (cur && map[cur.id] ? { ...cur, id: map[cur.id] } : cur)));
     let cancelled = false;
+    const stop = subscribe(setSync);
+    const ack = onAccepted(op => {
+      if (op.type === "finish") setSession(prev => prev?.id === op.sessionId ? { ...prev, status: "completed" } : prev);
+    });
     void (async () => {
-      let base = props.session;
-      if (!base) {
-        const start = await localStart(props.week, props.day);
-        if (start && start.op.type === "start") {
-          const o = start.op;
-          base = {
-            id: o.sessionId,
-            status: "in_progress",
-            readiness: o.readiness,
-            cmjCm: o.cmjCm != null ? String(o.cmjCm) : null,
-            bodyweight: o.bodyweight != null ? String(o.bodyweight) : null,
-            sessionRpe: null,
-            durationMin: null,
-            notes: null,
-            createdAt: o.startedAt,
-          };
-        }
-      }
-      if (!base || cancelled) return;
-      const recs = await recordsFor(base.id);
+      const changes = await restore(slot, props.session?.id, props.renderedAt);
       if (cancelled) return;
-      let next: SessionInfo = base;
-      const setPatch: Record<string, SetState> = {};
-      const notePatch: Record<string, string> = {};
-      const swapPatch: Record<string, string | null> = {};
-      for (const { op } of recs) {
-        if (op.type === "meta") {
-          const p = op.patch;
-          next = {
-            ...next,
-            ...(p.readiness ? { readiness: p.readiness } : {}),
-            ...(p.cmjCm !== undefined ? { cmjCm: p.cmjCm == null ? null : String(p.cmjCm) } : {}),
-            ...(p.bodyweight !== undefined ? { bodyweight: p.bodyweight == null ? null : String(p.bodyweight) } : {}),
-          };
-        } else if (op.type === "finish") {
-          next = { ...next, status: "completed", sessionRpe: op.sessionRpe != null ? String(op.sessionRpe) : null, durationMin: op.durationMin, notes: op.notes };
-        } else if (op.type === "set") {
-          const t = op.set;
-          setPatch[`${t.exerciseKey}#${t.setNumber}`] = {
-            weightKg: t.weightKg != null ? String(t.weightKg) : "",
-            reps: t.reps ?? "",
-            rpe: t.rpe != null ? String(t.rpe) : "",
-            done: t.done,
-          };
-        } else if (op.type === "note") {
-          notePatch[op.exerciseKey] = op.note;
-        } else if (op.type === "swap") {
-          swapPatch[op.exerciseKey] = op.exerciseName;
+      let next = props.session;
+      const start = changes.find(r => r.op.type === "start")?.op;
+      if (!next && start?.type === "start") {
+        const v = start.value;
+        next = {
+          id: start.sessionId, status: "in_progress", readiness: v.readiness,
+          cmjCm: v.cmjCm?.toString() ?? null, bodyweight: v.bodyweight?.toString() ?? null,
+          sessionRpe: null, durationMin: null, notes: null, createdAt: v.startedAt,
+        };
+      }
+      const localSets = { ...props.initialSets };
+      const localNotes = { ...props.initialNotes };
+      const localSwaps = { ...props.initialSwaps };
+      for (const { op, acceptedAt } of changes) {
+        if (!next) break;
+        switch (op.type) {
+          case "readiness": next = { ...next, readiness: op.value }; break;
+          case "cmjCm": next = { ...next, cmjCm: op.value?.toString() ?? null }; break;
+          case "finish": {
+            const v = op.value;
+            next = { ...next, status: acceptedAt ? "completed" : next.status,
+              sessionRpe: v.sessionRpe?.toString() ?? null, durationMin: v.durationMin, notes: v.notes };
+            break;
+          }
+          case "set": {
+            const v = op.value;
+            localSets[`${op.exerciseKey}#${op.setNumber}`] = {
+              weightKg: v.weightKg?.toString() ?? "", reps: v.reps ?? "", rpe: v.rpe?.toString() ?? "", done: v.done,
+            };
+            break;
+          }
+          case "note":
+            localNotes[op.exerciseKey] = op.value ?? "";
+            break;
+          case "swap":
+            if (op.value) localSwaps[op.exerciseKey] = op.value;
+            else delete localSwaps[op.exerciseKey];
         }
       }
       setSession(next);
-      if (Object.keys(setPatch).length) setSets((prev) => ({ ...prev, ...setPatch }));
-      if (Object.keys(notePatch).length) setNotes((prev) => ({ ...prev, ...notePatch }));
-      if (Object.keys(swapPatch).length)
-        setSwaps((prev) => {
-          const next = { ...prev };
-          for (const [k, v] of Object.entries(swapPatch)) {
-            if (v) next[k] = v;
-            else delete next[k];
-          }
-          return next;
-        });
-    })();
-    return () => {
-      cancelled = true;
-      unsubscribe();
-      offMap();
-    };
+      setSets(localSets);
+      setNotes(localNotes);
+      setSwaps(localSwaps);
+      setReady(true);
+    })().catch(() => setError("Could not read local changes. Reload before editing."));
+    return () => { cancelled = true; stop(); ack(); };
+    // The page provides a stable key per program and session. Never reset an active edit on a router refresh.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const saveMeta = (patch: MetaPatch) => {
-    if (session) void enqueue({ type: "meta", sessionId: session.id, patch });
+  const save = (edit: Edit, base: Version, sessionId = session?.id) => {
+    if (!sessionId) return;
+    track(enqueue({ ...slot, ...edit, base, sessionId, id: newId() }));
   };
   const [timer, setTimer] = useState<{ endsAt: number; total: number } | null>(null);
   const [cmjVideo, setCmjVideo] = useState(false);
@@ -219,7 +190,7 @@ export default function SessionLogger(props: Props) {
       else delete next[ex.key];
       return next;
     });
-    if (session) void enqueue({ type: "swap", sessionId: session.id, exerciseKey: ex.key, exerciseName: real });
+    save({ type: "swap", exerciseKey: ex.key, value: real }, swaps[ex.key] ?? null);
   };
 
   /** Fire-and-forget save with a pending counter; the UI never waits for the network. */
@@ -233,31 +204,15 @@ export default function SessionLogger(props: Props) {
   const setCount = (ex: Exercise) => {
     const planned = adjustForReadiness(ex, readiness).sets;
     const logged = Object.keys(sets).filter((k) => k.startsWith(`${ex.key}#`)).map((k) => Number(k.split("#")[1]));
-    return Math.max(planned, ...logged, 0) + (extraSets[ex.key] ?? 0);
+    return Math.max(planned, ...logged, extraSets[ex.key] ?? 0);
   };
 
-  const persist = (ex: Exercise, n: number, s: SetState) => {
-    if (!session) return;
-    void enqueue({
-      type: "set",
-      sessionId: session.id,
-      set: {
-        exerciseKey: ex.key,
-        exerciseName: realName(ex),
-        setNumber: n,
-        weightKg: toNum(s.weightKg),
-        reps: s.reps.trim() || null,
-        rpe: toNum(s.rpe),
-        done: s.done,
-      },
-    });
-  };
-
-  const update = (ex: Exercise, n: number, patch: Partial<SetState>, save = false) => {
+  const update = (ex: Exercise, n: number, patch: Partial<SetState>) => {
     const key = `${ex.key}#${n}`;
-    const next = { ...(sets[key] ?? EMPTY), ...patch };
+    const old = sets[key];
+    const next = { ...(old ?? EMPTY), ...patch };
     setSets((prev) => ({ ...prev, [key]: next }));
-    if (save) persist(ex, n, next);
+    save({ type: "set", exerciseKey: ex.key, setNumber: n, value: setValue(next) }, old ? setValue(old) : null);
   };
 
   const placeholderWeight = (ex: Exercise, n: number) => {
@@ -291,11 +246,11 @@ export default function SessionLogger(props: Props) {
 
   const toggleDone = (ex: Exercise, n: number) => {
     const cur = sets[`${ex.key}#${n}`] ?? EMPTY;
-    if (cur.done) return update(ex, n, { done: false }, true);
+    if (cur.done) return update(ex, n, { done: false });
     const patch: Partial<SetState> = { done: true };
     if (loadsFor(ex) && !cur.weightKg) patch.weightKg = placeholderWeight(ex, n);
     if (!isWarmupEx(ex) && !cur.reps) patch.reps = defaultReps(ex.reps);
-    update(ex, n, patch, true);
+    update(ex, n, patch);
     const secs = restSeconds(ex.rest);
     if (secs && !isWarmupEx(ex)) setTimer({ endsAt: Date.now() + secs * 1000, total: secs });
   };
@@ -315,18 +270,16 @@ export default function SessionLogger(props: Props) {
       notes: null,
       createdAt: startedAt,
     });
-    void enqueue({
-      type: "start",
-      sessionId: id,
-      week: props.week,
-      day: props.day,
-      date: todayISO(),
-      startedAt,
-      readiness: r,
-      cmjCm: toNum(cmj),
-      bodyweight: toNum(bw),
-    });
+    save({ type: "start", value: {
+      date: todayISO(), startedAt, readiness: r, cmjCm: toNum(cmj), bodyweight: toNum(bw),
+    } }, null, id);
   };
+
+  const localChanges = sync?.waiting.filter(r => r.op.sessionId === session?.id) ?? [];
+  const sessionSync = sync && { ...sync, issues: localChanges.filter(r => r.issue),
+    pending: localChanges.filter(r => !r.issue).length };
+
+  if (!ready) return <p role="status">{error ?? "Loading saved changes…"}</p>;
 
   // Progress counters
   const loggable = props.exercises.filter((e) => !adjustForReadiness(e, readiness).skipped);
@@ -427,28 +380,29 @@ export default function SessionLogger(props: Props) {
                                   <input
                                     className="input !py-2 !px-2 text-center"
                                     inputMode="decimal"
+                                    aria-label={`${realName(ex)}, set ${setNo}, weight`}
                                     placeholder={placeholderWeight(ex, setNo)}
                                     value={s.weightKg}
                                     onChange={(e) => update(ex, setNo, { weightKg: e.target.value })}
-                                    onBlur={() => persist(ex, setNo, sets[`${ex.key}#${setNo}`] ?? EMPTY)}
                                   />
                                 ) : (
                                   <span />
                                 )}
                                 <input
                                   className="input !py-2 !px-2 text-center"
+                                  aria-label={`${realName(ex)}, set ${setNo}, reps`}
+                                  maxLength={40}
                                   placeholder={defaultReps(ex.reps)}
                                   value={s.reps}
                                   onChange={(e) => update(ex, setNo, { reps: e.target.value })}
-                                  onBlur={() => persist(ex, setNo, sets[`${ex.key}#${setNo}`] ?? EMPTY)}
                                 />
                                 <input
                                   className="input !py-2 !px-1 text-center"
                                   inputMode="decimal"
                                   placeholder="–"
+                                  aria-label={`${realName(ex)}, set ${setNo}, RPE`}
                                   value={s.rpe}
                                   onChange={(e) => update(ex, setNo, { rpe: e.target.value })}
-                                  onBlur={() => persist(ex, setNo, sets[`${ex.key}#${setNo}`] ?? EMPTY)}
                                 />
                                 <button
                                   type="button"
@@ -474,7 +428,7 @@ export default function SessionLogger(props: Props) {
                             ) : null;
                           })()}
                           <div className="flex items-center gap-2 pt-2">
-                            <button type="button" className="pill !py-1.5 !px-3.5 text-xs min-h-9" onClick={() => setExtraSets((p) => ({ ...p, [ex.key]: (p[ex.key] ?? 0) + 1 }))}>
+                            <button type="button" className="pill !py-1.5 !px-3.5 text-xs min-h-9" disabled={n >= MAX_SETS} onClick={() => setExtraSets((p) => ({ ...p, [ex.key]: n + 1 }))}>
                               + Set
                             </button>
                             <button type="button" className="pill !py-1.5 !px-3.5 text-xs min-h-9" data-active={Boolean(notes[ex.key])} onClick={() => setOpenNotes((p) => ({ ...p, [ex.key]: !p[ex.key] }))}>
@@ -490,8 +444,12 @@ export default function SessionLogger(props: Props) {
                               rows={2}
                               placeholder="How did it feel? Technique, pain, straps…"
                               value={notes[ex.key] ?? ""}
-                              onChange={(e) => setNotes((p) => ({ ...p, [ex.key]: e.target.value }))}
-                              onBlur={(e) => session && void enqueue({ type: "note", sessionId: session.id, exerciseKey: ex.key, note: e.target.value })}
+                              aria-invalid={(notes[ex.key]?.length ?? 0) > MAX_NOTE}
+                              onChange={(e) => {
+                                const text = e.target.value;
+                                setNotes((p) => ({ ...p, [ex.key]: text }));
+                                save({ type: "note", exerciseKey: ex.key, value: text.trim() || null }, notes[ex.key]?.trim() || null);
+                              }}
                             />
                           )}
                         </div>
@@ -533,40 +491,50 @@ export default function SessionLogger(props: Props) {
             plannedContacts={props.plannedContacts}
             pending={pending}
             error={error}
-            sync={sync}
+            sync={sessionSync}
             onReadiness={(r) => {
               setSession({ ...session, readiness: r });
-              saveMeta({ readiness: r });
+              save({ type: "readiness", value: r }, session.readiness);
             }}
             onCmj={() => setCmjVideo(true)}
           />
         )}
         {session && (
           <div className="order-3 lg:order-none">
+            {error && <p className="text-sm font-bold mb-2" role="alert">{error}</p>}
+            {localChanges.some(r => r.op.type === "finish" && !r.issue) &&
+              <p className="text-sm font-bold mb-2">Finish saved on this device. Waiting for server confirmation.</p>}
             <FinishCard
               session={session}
               onFinish={async (input) => {
-                setSession({ ...session, status: "completed", sessionRpe: input.sessionRpe != null ? String(input.sessionRpe) : null, durationMin: input.durationMin, notes: input.notes });
-                await enqueue({ type: "finish", sessionId: session.id, ...input, completedAt: new Date().toISOString() });
+                const base = session.status === "completed" ? {
+                  sessionRpe: toNum(session.sessionRpe ?? ""), durationMin: session.durationMin, notes: session.notes,
+                } : null;
+                const op: Change = { ...slot, type: "finish", id: newId(), sessionId: session.id, base,
+                  completedAt: new Date().toISOString(), value: { ...input, notes: input.notes?.trim() || null } };
+                setSession({ ...session, sessionRpe: input.sessionRpe?.toString() ?? null, durationMin: input.durationMin, notes: op.value.notes });
+                await enqueue(op);
                 await flush();
-                // With signal, go back to Today; offline, stay here: the status bar shows it's waiting to sync.
-                if (navigator.onLine) router.push("/");
+                if (await confirmed(op)) router.push("/");
               }}
               onDelete={async () => {
-                if (await isLocalOnly(session.id)) {
-                  // Never reached the server: forget it on the phone.
+                if (!navigator.onLine) return setError("Delete needs signal");
+                await flush();
+                if (await hasOutstanding(session.id)) return setError("Resolve unsaved changes first");
+                track((async () => {
+                  const deleted = await deleteStrengthSession(session.id, slot, {
+                    readiness: session.readiness, bodyweight: toNum(session.bodyweight ?? ""), cmjCm: toNum(session.cmjCm ?? ""),
+                    finish: session.status === "completed" ? {
+                      sessionRpe: toNum(session.sessionRpe ?? ""), durationMin: session.durationMin, notes: session.notes,
+                    } : null,
+                    sets: Object.fromEntries(Object.entries(sets).map(([key, value]) => [key, setValue(value)])),
+                    notes: Object.fromEntries(Object.entries(notes).map(([key, note]) => [key, note.trim()]).filter(([, note]) => note)),
+                    swaps,
+                  });
+                  if (!deleted) throw new Error("Session changed on another device. Reload before deleting.");
                   await forgetSession(session.id);
-                  setSession(null);
-                  setSets({});
-                  setNotes({});
-                  return;
-                }
-                if (!navigator.onLine) {
-                  setError("Delete needs signal");
-                  return;
-                }
-                await forgetSession(session.id);
-                track(deleteSession(session.id, `/session/${props.week}/${props.day}`));
+                  window.location.reload();
+                })());
               }}
             />
           </div>
@@ -594,7 +562,7 @@ export default function SessionLogger(props: Props) {
           onClose={() => setCmjVideo(false)}
           onUse={(cm) => {
             setSession({ ...session, cmjCm: String(cm) });
-            saveMeta({ cmjCm: cm });
+            save({ type: "cmjCm", value: cm }, toNum(session.cmjCm ?? ""));
             setCmjVideo(false);
           }}
         />
@@ -723,7 +691,7 @@ function StatusBar(props: {
           <span
             className="text-[11px] font-bold rounded-full px-2.5 py-1 truncate max-w-[7.5rem]"
             style={
-              props.error || props.sync?.needsLogin
+              props.error || props.sync?.needsLogin || props.sync?.issues.length || props.sync?.volatile
                 ? { background: "var(--red)" }
                 : props.sync?.pending && props.sync.offline
                   ? { background: "var(--amber)", color: "var(--ink)" }
@@ -748,9 +716,10 @@ function statusLabel(p: { error: string | null; pending: number; sync: SyncState
   if (p.error) return `⚠ ${p.error}`;
   const q = p.sync;
   if (q?.needsLogin) return "⚠ Log in to sync";
+  if (q?.issues.length) return `⚠ ${q.issues.length} not saved`;
+  if (q?.volatile && q.pending) return "⚠ Memory only";
   if (q?.pending) return q.offline ? `Offline · ${q.pending} to sync` : "Saving…";
   if (p.pending) return "Saving…";
-  if (q?.failed) return `⚠ ${q.failed} not saved`;
   return p.session.status === "completed" ? "✓ Completed" : "✓ Saved";
 }
 
@@ -779,7 +748,7 @@ function FinishCard({
   onDelete,
 }: {
   session: SessionInfo;
-  onFinish: (input: { sessionRpe: number | null; durationMin: number | null; notes: string | null }) => void;
+  onFinish: (input: { sessionRpe: number | null; durationMin: number | null; notes: string | null }) => Promise<void>;
   onDelete: () => void;
 }) {
   const done = session.status === "completed";
@@ -798,6 +767,7 @@ function FinishCard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [done, durationEdited]);
   const [notes, setNotes] = useState(session.notes ?? "");
+  const [submitting, setSubmitting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   return (
@@ -834,14 +804,21 @@ function FinishCard({
       </label>
       <label className="block space-y-1">
         <span className="label">Notes</span>
-        <textarea className="input" rows={3} placeholder="Energy, sleep, pain, what to change…" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        <textarea aria-invalid={notes.length > MAX_NOTE} className="input" rows={3} placeholder="Energy, sleep, pain, what to change…" value={notes} onChange={(e) => setNotes(e.target.value)} />
       </label>
+      {notes.length > MAX_NOTE && <p role="alert">Shorten the note to 2,000 characters before finishing.</p>}
       <button
         type="button"
         className="btn btn-yellow w-full text-lg"
-        onClick={() => {
+        disabled={submitting}
+        onClick={async () => {
           const minutes = !done && !durationEdited ? elapsedNow() : duration;
-          onFinish({ sessionRpe: rpe ? Number(rpe) : null, durationMin: minutes ? Number(minutes) : null, notes: notes || null });
+          setSubmitting(true);
+          try {
+            await onFinish({ sessionRpe: rpe ? Number(rpe) : null, durationMin: minutes ? Number(minutes) : null, notes: notes || null });
+          } finally {
+            setSubmitting(false);
+          }
         }}
       >
         {done ? "Update" : "Finish session"}

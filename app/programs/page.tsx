@@ -13,8 +13,8 @@ const STATUS = {
   finished: { label: "Finished", className: "pill !py-0.5 !px-2.5 text-xs", style: undefined },
 } as const;
 
-export default async function ProgramsPage({ searchParams }: { searchParams: Promise<{ activated?: string; deleted?: string }> }) {
-  const [{ activated, deleted }, rows] = await Promise.all([searchParams, listPrograms()]);
+export default async function ProgramsPage({ searchParams }: { searchParams: Promise<{ scheduled?:string; activated?: string; deleted?: string }> }) {
+  const [{ activated, deleted,scheduled }, rows] = await Promise.all([searchParams, listPrograms()]);
   const today = todayISO();
 
   return (
@@ -25,6 +25,7 @@ export default async function ProgramsPage({ searchParams }: { searchParams: Pro
         badge="📥 Import"
         lead="Write the next block in the template, import it, check the preview and start it on a Monday. Your 1RMs and exercise history carry over."
       />
+      {scheduled && <Toast text="Start scheduled. Current program stays active until Monday."/>}
       {activated && <Toast text="Program started" />}
       {deleted && <Toast text="Draft deleted" />}
 
@@ -54,7 +55,7 @@ export default async function ProgramsPage({ searchParams }: { searchParams: Pro
               const week = start ? programWeek(start, today) : null;
               const when =
                 r.status === "draft"
-                  ? `Imported ${prettyDate(r.createdAt.toISOString().slice(0, 10))}${r.sourceName ? ` · ${r.sourceName}` : ""}`
+                  ? start ? `Scheduled for ${prettyDate(start)}` : `Imported ${prettyDate(r.createdAt.toISOString().slice(0, 10))}${r.sourceName ? ` · ${r.sourceName}` : ""}`
                   : start && end
                     ? `${prettyDate(start)} – ${prettyDate(end)}${r.status === "active" && week != null ? (week < 1 ? " · starts soon" : week <= def.weeks ? ` · week ${week} of ${def.weeks}` : " · complete") : ""}`
                     : "";
@@ -68,7 +69,7 @@ export default async function ProgramsPage({ searchParams }: { searchParams: Pro
                         {when ? ` · ${when}` : ""}
                       </p>
                     </div>
-                    <span className={`${st.className} shrink-0`} style={st.style}>{st.label}</span>
+                    <span className={`${st.className} shrink-0`} style={st.style}>{r.status==="draft" && start ? "Scheduled" : st.label}</span>
                   </div>
                   <div className="flex flex-wrap gap-2 mt-2.5">
                     <Link href={`/programs/${r.id}`} className={`btn btn-sm ${r.status === "draft" ? "btn-primary" : "btn-outline"}`}>

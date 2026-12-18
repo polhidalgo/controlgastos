@@ -8,15 +8,17 @@ export const dynamic = "force-dynamic";
 
 const UNIT_HINT: Record<string, string> = { kg: "kg", "+kg": "kg added on the belt", "kg/hand": "kg per dumbbell" };
 
-export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
-  const [{ saved }, settings, program] = await Promise.all([searchParams, getSettings(), getActiveProgram()]);
+export default async function SettingsPage({ searchParams }: { searchParams: Promise<{ saved?: string; error?:string }> }) {
+  const [{ saved,error }, settings, program] = await Promise.all([searchParams, getSettings(), getActiveProgram()]);
 
   return (
     <div className="space-y-7">
       <PageHeader title="Settings" badge="⚙️ Your numbers" lead="Target loads are % × these 1RMs, rounded to 2.5 kg. They only go up — from your sets or by hand. RPE always wins." />
+      {error && <p role="alert">{error==="history" ? "Start date locked because this program has sessions or reviews. Create a new program to change its calendar." : "Choose a Monday and check that the same program is active."}</p>}
       {saved && <Toast text="Saved" />}
       <div className="grid gap-5 md:grid-cols-[1.3fr_1fr] items-start [&>*]:min-w-0">
       <form action={saveSettings} className="card p-5 md:p-7 space-y-5">
+        <input type="hidden" name="programId" value={program.id}/>
         <label className="block space-y-1">
           <span className="label">Program start (Monday of week 1)</span>
           <input type="date" name="startDate" className="input" defaultValue={settings.startDate} required />

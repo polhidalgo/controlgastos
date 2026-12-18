@@ -32,3 +32,6 @@ export function prettyDate(dateISO: string): string {
 }
 
 export const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+export const isValidDay = (iso: string) => /^\d{4}-\d{2}-\d{2}$/.test(iso) && Number.isFinite(parseISO(iso).getTime());
+export const isMonday = (iso: string) => isValidDay(iso) && parseISO(iso).getDay() === 1;

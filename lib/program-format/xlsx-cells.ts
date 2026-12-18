@@ -22,6 +22,10 @@ export type Sheet = {
 };
 
 export class XlsxReadError extends Error {}
+export class WorkbookLimitError extends XlsxReadError {
+  constructor() {super("Workbook is too large. Reduce sheet count, rows, cells or text length.");}
+}
+type Budget = {bytes:number;cells:number};
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 
@@ -89,12 +93,29 @@ function relsOf(xml: string | null): Map<string, { type: string; target: string 
 function findPart(zip: JSZip, path: string): JSZip.JSZipObject | null {
   return zip.file(path) ?? zip.file(new RegExp(`^${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i"))[0] ?? null;
 }
-async function readPart(zip: JSZip, path: string): Promise<string | null> {
-  const f = findPart(zip, path);
-  return f ? f.async("string") : null;
+// Count the bytes actually inflated across all referenced parts, even when a
+// workbook repeats a sheet. Unreferenced embedded files are never extracted.
+async function readPart(zip: JSZip, path: string, budget: Budget): Promise<string | null> {
+  const file = findPart(zip,path);
+  if (!file) return null;
+  return new Promise((resolve,reject) => {
+    const chunks: Buffer[] = [];
+    const stream = file.nodeStream("nodebuffer");
+    stream.on("error",reject);
+    stream.on("data",(chunk:Buffer)=>{
+      budget.bytes -= chunk.length;
+      if (budget.bytes < 0) {
+        stream.pause();
+        reject(new WorkbookLimitError());
+        return;
+      }
+      chunks.push(chunk);
+    });
+    stream.on("end",()=>resolve(Buffer.concat(chunks).toString("utf8")));
+  });
 }
 
-function parseSheet(name: string, xml: string, shared: string[], rels: Map<string, { type: string; target: string }>): Sheet {
+function parseSheet(name: string, xml: string, shared: string[], rels: Map<string, { type: string; target: string }>,budget: Budget): Sheet {
   const links = new Map<string, string>();
   for (const m of xml.matchAll(/<(?:\w+:)?hyperlink\b[^>]*>/g)) {
     const ref = attr(m[0], "ref");
@@ -113,12 +134,14 @@ function parseSheet(name: string, xml: string, shared: string[], rels: Map<strin
   for (const rm of data.matchAll(/<(?:\w+:)?row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g)) {
     const r = Number(attr(rm[1], "r"));
     rowNo = Number.isInteger(r) && r > 0 ? r : rowNo + 1;
+    if (rowNo>50_000) throw new WorkbookLimitError();
     const body = rm[2] ?? "";
     let colNo = 0;
     const row = new Map<number, CellValue>();
     for (const cm of body.matchAll(/<(?:\w+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
       const ref = attr(cm[1], "r");
       colNo = ref ? colOf(ref) || colNo + 1 : colNo + 1;
+      if (--budget.cells<0 || colNo>16384) throw new WorkbookLimitError();
       const inner = cm[2] ?? "";
       const t = attr(cm[1], "t") ?? "n";
       const v = inner.match(/<(?:\w+:)?v(?:\s[^>]*)?>([\s\S]*?)<\/(?:\w+:)?v>/)?.[1];
@@ -132,6 +155,7 @@ function parseSheet(name: string, xml: string, shared: string[], rels: Map<strin
         const n = Number(v);
         value = Number.isFinite(n) ? n : decodeXmlText(v);
       }
+      if (typeof value==="string" && value.length>32767) throw new WorkbookLimitError();
       if (value !== null && value !== "") row.set(colNo, value);
     }
     if (row.size) cells.set(rowNo, row);
@@ -155,17 +179,20 @@ export async function readXlsx(data: ArrayBuffer | Uint8Array): Promise<Sheet[]>
   } catch {
     throw new XlsxReadError("not a zip");
   }
+  if (Object.keys(zip.files).length>1024) throw new WorkbookLimitError();
+  const budget={bytes:32*1024*1024,cells:350_000};
+  const part=(path:string)=>readPart(zip,path,budget);
   // The workbook part: from the package relationships, else the usual place.
-  const rootRels = relsOf(await readPart(zip, "_rels/.rels"));
+  const rootRels = relsOf(await part("_rels/.rels"));
   const officeDoc = [...rootRels.values()].find((r) => /\/officeDocument$/.test(r.type));
   const wbPath = officeDoc ? resolvePath("", officeDoc.target) : "xl/workbook.xml";
-  const wbXml = await readPart(zip, wbPath);
+  const wbXml = await part(wbPath);
   if (!wbXml) throw new XlsxReadError("no workbook");
   const wbRelsPath = resolvePath(wbPath, `_rels/${wbPath.split("/").pop()}.rels`);
-  const wbRels = relsOf(await readPart(zip, wbRelsPath));
+  const wbRels = relsOf(await part(wbRelsPath));
 
   const sharedRel = [...wbRels.values()].find((r) => /\/sharedStrings$/.test(r.type));
-  const sharedXml = await readPart(zip, sharedRel ? resolvePath(wbPath, sharedRel.target) : resolvePath(wbPath, "sharedStrings.xml"));
+  const sharedXml = await part(sharedRel ? resolvePath(wbPath, sharedRel.target) : resolvePath(wbPath, "sharedStrings.xml"));
   const shared = sharedXml ? [...sharedXml.matchAll(/<(?:\w+:)?si\b[^>]*>([\s\S]*?)<\/(?:\w+:)?si>|<(?:\w+:)?si\b[^>]*\/>/g)].map((m) => textOf(m[1] ?? "")) : [];
 
   const sheets: Sheet[] = [];
@@ -176,10 +203,11 @@ export async function readXlsx(data: ArrayBuffer | Uint8Array): Promise<Sheet[]>
     const rel = wbRels.get(rid);
     if (!rel || !/\/worksheet$/.test(rel.type)) continue; // chart sheets and dialogs have no cells
     const sheetPath = resolvePath(wbPath, rel.target);
-    const xml = await readPart(zip, sheetPath);
+    if (sheets.length>=48) throw new WorkbookLimitError();
+    const xml = await part(sheetPath);
     if (!xml) continue;
-    const sheetRels = xml.includes("hyperlink") ? relsOf(await readPart(zip, resolvePath(sheetPath, `_rels/${sheetPath.split("/").pop()}.rels`))) : new Map();
-    sheets.push(parseSheet(name, xml, shared, sheetRels));
+    const sheetRels = xml.includes("hyperlink") ? relsOf(await part(resolvePath(sheetPath, `_rels/${sheetPath.split("/").pop()}.rels`))) : new Map();
+    sheets.push(parseSheet(name, xml, shared, sheetRels,budget));
   }
   if (!sheets.length) throw new XlsxReadError("no sheets");
   return sheets;

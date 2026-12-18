@@ -168,7 +168,7 @@ async function main() {
     const x = firstDiff(p, pm.planForOffset(i));
     if (x) modelDiffs.push(`plan offset ${i}: ${x}`);
   });
-  if (firstDiff(legacy.exerciseCatalog(), pm.catalog())) modelDiffs.push("swap catalog");
+  if (firstDiff(legacy.exerciseCatalog(), pm.catalog().map(({contactsPerSet, ...entry}) => entry))) modelDiffs.push("swap catalog");
   for (const e of EXERCISES) if (pm.exerciseByKey(e.key)?.name !== e.name) modelDiffs.push(`${e.key} by key`);
   if (pm.weeks !== 8 || pm.codes.join() !== "A,B,C" || !pm.hasContacts || !pm.hasConditioning || pm.conditioningOffset !== 5) modelDiffs.push("shape");
   check("Program model reproduces the old fixed program (exercises, contacts, traffic light, targets, week)", modelDiffs.length === 0, modelDiffs.slice(0, 4).join(" | "));
@@ -256,6 +256,24 @@ async function main() {
   check("A file saved by another app (absolute paths, inline strings, notes) reads the same", JSON.stringify(rf.program) === JSON.stringify(def), rf.issues.slice(0, 2).map((i) => i.message).join(" | "));
 
   // 3c. Blank template: readable, says what's missing
+  const oversized = structuredClone(def);
+  oversized.exercises[0].setsLabel = "21";
+  oversized.exercises[0].sets = 21;
+  const invalid = await parseProgramWorkbook(await toBuffer(buildWorkbook(oversized, null)));
+  check("Programs cannot prescribe more sets than the logger accepts", !invalid.program && invalid.issues.some(i=>i.message.includes("Maximum 20 sets")));
+  const duplicate = structuredClone(def);
+  duplicate.schedule[1].plan = "Session";
+  duplicate.schedule[1].session = duplicate.schedule[0].session;
+  duplicate.lifts[1].exercises.push(duplicate.lifts[0].exercises[0]);
+  const ambiguous = await parseProgramWorkbook(await toBuffer(buildWorkbook(duplicate,null)));
+  check("A second day for one session and a second max for one lift are rejected",
+    !ambiguous.program && ambiguous.issues.some(i=>i.message.includes("already has a day")) &&
+    ambiguous.issues.some(i=>i.level==="error" && i.sheet==="Lifts"), ambiguous.issues.filter(i=>i.level==="error").map(issueText).join(" | "));
+  const sparse=await JSZip.loadAsync(buf);
+  const sheet=sparse.file("xl/worksheets/sheet1.xml")!;
+  sparse.file(sheet.name,(await sheet.async("string")).replace('<row r="1"','<row r="999999"'));
+  const large=await parseProgramWorkbook(await sparse.generateAsync({type:"uint8array"}));
+  check("Unbounded sparse worksheet is refused", !large.program && large.issues.some(i=>i.message.includes("too large")));
   const blank = await parseProgramWorkbook(await toBuffer(buildWorkbook(null, null)));
   check("Blank template parses and asks for name/weeks/sessions", !blank.program && blank.issues.some((i) => i.message.includes("Name is empty")), blank.issues.slice(0, 3).map(issueText).join(" | "));
 

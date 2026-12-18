@@ -11,7 +11,7 @@ const CONDITIONING_OPTIONS = [
   { value: "alternative", label: "Alternative" },
 ] as const;
 
-export default function ImportForm({ initialTarget = "mat" }: { initialTarget?: TargetKey }) {
+export default function ImportForm({ programId, initialTarget = "mat" }: { programId:string; initialTarget?: TargetKey }) {
   const [state, action, pending] = useActionState(importWorkoutAction, undefined);
   const [target, setTarget] = useState<TargetKey>(initialTarget);
   const [fileName, setFileName] = useState<string | null>(null);
@@ -19,6 +19,7 @@ export default function ImportForm({ initialTarget = "mat" }: { initialTarget?: 
 
   return (
     <form action={action} className="card p-5 space-y-5">
+      <input type="hidden" name="programId" value={programId} />
       <label className="block cursor-pointer rounded-2xl border-2 border-dashed p-5 text-center transition-colors hover:bg-[var(--surface-2)]" style={{ borderColor: fileName ? "var(--ink)" : "#cfc9ba" }}>
         <input type="file" name="file" accept=".fit,application/octet-stream" className="sr-only" required onChange={(e) => setFileName(e.target.files?.[0]?.name ?? null)} />
         <span className="block text-3xl">⌚</span>
@@ -89,7 +90,7 @@ export default function ImportForm({ initialTarget = "mat" }: { initialTarget?: 
         <textarea name="notes" className="input" rows={2} placeholder="Rounds, partners, injuries…" />
       </label>
 
-      {state?.error && <p className="text-sm font-bold" style={{ color: "var(--red)" }}>⚠ {state.error}</p>}
+      {state?.error && <p className="text-sm font-bold" style={{ color: "var(--red)" }}>⚠ {state.error} <a className="underline" href="/progress">Review sessions</a></p>}
 
       <button className="btn btn-yellow w-full text-lg" disabled={pending}>
         {pending ? "Importing…" : "Import"}

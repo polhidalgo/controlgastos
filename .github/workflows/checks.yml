@@ -31,3 +31,6 @@ jobs:
       - run: node --test scripts/*.test.cjs
       - run: node --import tsx scripts/program-format.test.ts
       - run: npm run build
+      - run: npm ci --prefix scripts/browser --ignore-scripts --no-fund --no-audit
+      - run: scripts/browser/node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - run: node --test scripts/browser/training.test.cjs

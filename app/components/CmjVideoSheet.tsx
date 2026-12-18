@@ -302,7 +302,12 @@ export default function CmjVideoSheet({
                         Flight {Math.round(result.seconds * 1000)} ms · {result.frames} frames at {Math.round(result.effectiveFps)} fps · ±{result.cmPerFrame.toFixed(1)} cm per frame
                       </p>
                       {result.warning && <p className="text-sm font-bold" style={{ color: "var(--red)" }}>⚠ {result.warning}</p>}
-                      <button type="button" className="btn btn-yellow w-full text-lg" disabled={result.frames <= 0} onClick={() => onUse(Math.round(result.heightCm * 10) / 10)}>
+                      <button type="button" className="btn btn-yellow w-full text-lg" disabled={result.frames <= 0} onClick={() => {
+                        const label = CAPTURE_MODES.find(m => m.key === mode)?.label;
+                        if ((slowExport || !table.exact || result.warning) &&
+                            !window.confirm(`${label} · ${result.heightCm.toFixed(1)} cm. ${result.warning ?? "Check the recording mode and the take-off and landing frames."} Save this jump?`)) return;
+                        onUse(Math.round(result.heightCm * 10) / 10);
+                      }}>
                         Use {result.heightCm.toFixed(1)} cm
                       </button>
                     </div>

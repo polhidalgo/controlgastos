@@ -23,11 +23,26 @@ export type StandardWorkout = {
   series: [number, number][];
 };
 
-export class FitImportError extends Error {}
+export class FitImportError extends Error {
+  constructor(message: string, readonly status = 400) { super(message); }
+}
+export const MAX_FIT_BYTES = 4 * 1024 * 1024;
+export function hrZone(bpm: number, max: number) {
+  return [50, 60, 70, 80, 90].filter(limit => bpm * 100 >= limit * max).length;
+}
 
 type Rec = { timestamp?: Date; heartRate?: number };
 
 export function parseFit(bytes: Uint8Array, maxHrSetting: number | null): StandardWorkout {
+  if (!bytes.length || bytes.length > MAX_FIT_BYTES) throw new FitImportError("Choose a non-empty FIT file up to 4 MB.");
+  try { return decodeFit(bytes, maxHrSetting); }
+  catch (e) {
+    if (e instanceof FitImportError) throw e;
+    throw new FitImportError("Invalid FIT file. Export the activity again.");
+  }
+}
+
+function decodeFit(bytes:Uint8Array,maxHrSetting:number|null): StandardWorkout {
   const stream = Stream.fromByteArray(Array.from(bytes));
   const decoder = new Decoder(stream);
   if (!decoder.isFIT()) throw new FitImportError("That isn't a .fit file. Export the workout from Zepp as FIT.");
@@ -35,31 +50,30 @@ export function parseFit(bytes: Uint8Array, maxHrSetting: number | null): Standa
   if (errors.length) throw new FitImportError(`The .fit file is damaged: ${String(errors[0])}`);
 
   const session = messages.sessionMesgs?.[0] as Record<string, unknown> | undefined;
-  const records = ((messages.recordMesgs ?? []) as Rec[]).filter((r) => r.timestamp instanceof Date);
+  const records = ((messages.recordMesgs ?? []) as Rec[]).filter((r) => r.timestamp instanceof Date && Number.isFinite(+r.timestamp)).sort((a,b) => +a.timestamp! - +b.timestamp!);
   const startedAt = (session?.startTime as Date | undefined) ?? records[0]?.timestamp;
-  if (!startedAt) throw new FitImportError("The .fit file has no start time.");
+  if (!(startedAt instanceof Date) || !Number.isFinite(+startedAt)) throw new FitImportError("The .fit file has no start time.");
 
   const elapsed = Number(session?.totalElapsedTime ?? 0);
   const last = records.at(-1)?.timestamp;
   const durationSec = Math.round(elapsed || (last ? (last.getTime() - startedAt.getTime()) / 1000 : 0));
-  if (durationSec <= 0) throw new FitImportError("The .fit file has no duration.");
+  if (!Number.isFinite(durationSec) || durationSec <= 0) throw new FitImportError("The .fit file has no duration.");
 
   const hrRecs = records.filter((r) => typeof r.heartRate === "number" && r.heartRate > 0);
   const hrs = hrRecs.map((r) => r.heartRate as number);
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
   const avgHr = num(session?.avgHeartRate) ?? (hrs.length ? Math.round(hrs.reduce((a, b) => a + b, 0) / hrs.length) : null);
-  const maxHr = num(session?.maxHeartRate) ?? (hrs.length ? Math.max(...hrs) : null);
-  const minHr = num(session?.minHeartRate) ?? (hrs.length ? Math.min(...hrs) : null);
+  const maxHr = num(session?.maxHeartRate) ?? (hrs.length ? hrs.reduce((a,b)=>Math.max(a,b)) : null);
+  const minHr = num(session?.minHeartRate) ?? (hrs.length ? hrs.reduce((a,b)=>Math.min(a,b)) : null);
 
   // Time in zones; each sample counts until the next one (gaps capped at 5 s).
-  const zoneMax = maxHrSetting ?? maxHr ?? 190;
+  const zoneMax = (maxHrSetting && maxHrSetting > 0 ? maxHrSetting : maxHr) || 190;
   const zones = [0, 0, 0, 0, 0, 0];
   hrRecs.forEach((r, i) => {
     const next = hrRecs[i + 1]?.timestamp;
     const dt = next ? Math.min(5, (next.getTime() - r.timestamp!.getTime()) / 1000) : 1;
-    const pct = (r.heartRate as number) / zoneMax;
-    const z = pct < 0.5 ? 0 : Math.min(5, Math.floor((pct - 0.5) / 0.1) + 1);
+    const z = hrZone(r.heartRate as number, zoneMax);
     zones[z] += dt;
   });
   const trimp = Math.round(zones.reduce((sum, sec, z) => sum + (sec / 60) * z, 0));

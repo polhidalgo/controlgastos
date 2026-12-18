@@ -1,6 +1,6 @@
 // Week-over-week references for the weekly review: per-exercise history with a like-for-like comparison,
 // CMJ against baseline and last week, and the athlete's exercise notes. Pure functions over loaded rows.
-import { e1rm, fmtKg, repCount, type LoggedSet } from "./metrics";
+import { exerciseEstimate, fmtKg, repCount, type LoggedSet } from "./metrics";
 import type { Exercise, ProgramModel } from "./program-model";
 import { prettyDate } from "./dates";
 
@@ -30,11 +30,8 @@ export type Occurrence = {
   sets: LoggedSet[];
   top: LoggedSet | null;
   bestE1rm: number | null;
-  /** Bodyweight added to the load for pull-ups/dips, so e1RM compares the whole system mass. */
-  bodyweight: number;
+  bodyweight: number|null;
 };
-
-const BODYWEIGHT_LOADED = /pull.?ups?|chin.?ups?|\bdips?\b/i;
 
 const order = (o: { date: string; day: string | null }) => `${o.date}|${DAY_ORDER[o.day ?? ""] ?? 9}`;
 const tag = (o: { week: number; day: string | null }) => `W${o.week}${o.day ?? ""}`;
@@ -55,10 +52,10 @@ export function topSet(sets: LoggedSet[]): LoggedSet | null {
   );
 }
 
-export function bestE1rm(sets: LoggedSet[], bodyweight = 0): number | null {
+export function bestE1rm(sets: LoggedSet[], bodyweight:number|null,program:ProgramModel): number | null {
   let best: number | null = null;
   for (const s of sets) {
-    const v = e1rm(s.weightKg == null ? null : s.weightKg + bodyweight, repCount(s.reps), s.rpe);
+    const v = exerciseEstimate(program,s,bodyweight);
     if (v != null && (best == null || v > best)) best = v;
   }
   return best;
@@ -72,7 +69,7 @@ export function indexOccurrences(sets: SetRowLite[], program: ProgramModel): Map
     const k = `${s.exerciseName}|${s.sessionId}`;
     let o = byKey.get(k);
     if (!o) {
-      const bodyweight = BODYWEIGHT_LOADED.test(s.exerciseName) ? (s.bodyweight ?? 0) : 0;
+      const bodyweight = s.bodyweight;
       o = { sessionId: s.sessionId, week: s.week, day: s.day, date: s.date, plan: program.exerciseByKey(s.exerciseKey), sets: [], top: null, bestE1rm: null, bodyweight };
       byKey.set(k, o);
     }
@@ -81,7 +78,7 @@ export function indexOccurrences(sets: SetRowLite[], program: ProgramModel): Map
   const byName = new Map<string, Occurrence[]>();
   for (const [k, o] of byKey) {
     o.top = topSet(o.sets);
-    o.bestE1rm = bestE1rm(o.sets, o.bodyweight);
+    o.bestE1rm = bestE1rm(o.sets, o.bodyweight,program);
     const name = k.slice(0, k.lastIndexOf("|"));
     (byName.get(name) ?? byName.set(name, []).get(name)!).push(o);
   }
@@ -114,7 +111,7 @@ export function exerciseContext(
     const recent = earlier.slice(-3).reverse();
     out.push(
       `  previous: ${recent
-        .map((o) => `${tag(o)} ${o.top ? `top ${setText(o.top)}` : `${o.sets.length} sets`}${o.bestE1rm ? ` (e1RM ${o.bestE1rm}${o.bodyweight ? ` incl. ${fmtKg(o.bodyweight)} kg BW` : ""})` : ""}${o.plan && planText(o.plan) !== planText(ex) ? ` [plan ${planText(o.plan)}]` : ""}`)
+        .map((o) => `${tag(o)} ${o.top ? `top ${setText(o.top)}` : `${o.sets.length} sets`}${o.bestE1rm ? ` (e1RM ${o.bestE1rm} ${program.liftFor(real)?.unit ?? "kg"})` : ""}${o.plan && planText(o.plan) !== planText(ex) ? ` [plan ${planText(o.plan)}]` : ""}`)
         .join(" · ")}`,
     );
     if (cur) out.push(`  vs ${tag(earlier[earlier.length - 1])}: ${compare(cur, earlier[earlier.length - 1], earlier, program)}`);
@@ -154,7 +151,7 @@ export function familyLine(
         .map((m) => ({ m, gap: Math.abs(Date.parse(m.date) - Date.parse(v.date)) }))
         .filter((x) => x.gap <= 14 * DAY_MS)
         .sort((a, b) => a.gap - b.gap)[0]?.m;
-      if (near) {
+      if (near && near.bestE1rm!>0) {
         ratio = `your own ratio: e1RM ${v.bestE1rm} kg = ${(v.bestE1rm! / near.bestE1rm!).toFixed(2)}× the ${lift.short} e1RM of ${near.bestE1rm} kg (${tag(v)} vs ${tag(near)})`;
         break;
       }
@@ -165,9 +162,9 @@ export function familyLine(
 
 export function compare(cur: Occurrence, prev: Occurrence, earlier: Occurrence[], program: ProgramModel): string {
   const parts: string[] = [];
-  if (cur.bestE1rm != null && prev.bestE1rm != null) {
+  if (cur.bestE1rm != null && prev.bestE1rm != null && prev.bestE1rm > 0) {
     const pct = ((cur.bestE1rm - prev.bestE1rm) / prev.bestE1rm) * 100;
-    parts.push(`e1RM ${prev.bestE1rm} → ${cur.bestE1rm} kg (${pctText(pct)}${pct <= -3 ? " DOWN" : pct >= 2 ? " UP" : ", within noise"})`);
+    parts.push(`e1RM ${prev.bestE1rm} → ${cur.bestE1rm} ${program.liftFor(cur.sets[0].exerciseName)?.unit ?? "kg"} (${pctText(pct)}${pct <= -3 ? " DOWN" : pct >= 2 ? " UP" : ", within noise"})`);
   }
   if (cur.top && prev.top) {
     parts.push(`top set ${setText(prev.top)} → ${setText(cur.top)}`);
@@ -208,7 +205,7 @@ const addDays = (iso: string, n: number) => {
 };
 
 /**
- * CMJ against a baseline (mean of the first 3 readings) and last week, with the mat load of the 48 h before each
+ * CMJ against a baseline (mean of the first 3 readings) and last week, with the mat load of the two calendar days before each
  * reading. One reading per session has roughly ±5 % noise, so the flags only fire on bigger or repeated drops.
  */
 export function cmjBlock(all: SessionLite[], week: number): string[] {
@@ -218,8 +215,8 @@ export function cmjBlock(all: SessionLite[], week: number): string[] {
     .sort((a, b) => order(a).localeCompare(order(b)));
   if (!readings.length) return ["\n## CMJ", "Not logged yet."];
 
-  const mats = all.filter((s) => s.kind === "mat");
-  const matLoad48 = (date: string) =>
+  const mats = all.filter((s) => s.kind === "mat" && s.week<=week);
+  const matLoadPriorDays = (date: string) =>
     mats
       .filter((m) => m.date === addDays(date, -1) || m.date === addDays(date, -2))
       .reduce((sum, m) => sum + (Number(m.sessionRpe) || 0) * (m.durationMin ?? 0), 0);
@@ -230,7 +227,7 @@ export function cmjBlock(all: SessionLite[], week: number): string[] {
   const lines = [`\n## CMJ (cm) — baseline ${baseline.toFixed(1)} (mean of the first ${Math.min(3, readings.length)} readings)`];
   for (const r of readings) {
     lines.push(
-      `- ${tag(r)} ${prettyDate(r.date)}: ${r.cm} cm (${pctText(vsBase(r.cm))} vs baseline) · traffic light ${r.readiness ?? "?"} · mat load in the 48 h before: ${matLoad48(r.date)} AU`,
+      `- ${tag(r)} ${prettyDate(r.date)}: ${r.cm} cm (${pctText(vsBase(r.cm))} vs baseline) · traffic light ${r.readiness ?? "?"} · mat load in the two calendar days before: ${matLoadPriorDays(r.date)} AU`,
     );
   }
 

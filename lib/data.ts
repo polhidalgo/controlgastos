@@ -1,7 +1,19 @@
 import "server-only";
-import { and, asc, desc, eq, inArray, ne } from "drizzle-orm";
+import { cache } from "react";
+import { weekStartDate } from "./dates";
+import { sql, getTableColumns, and, asc, desc, eq, inArray, ne } from "drizzle-orm";
 import { db } from "@/db";
-import { exerciseNotes, exerciseSwaps, oneRms, sessions, setLogs, settings, weeklyReviews, type Session, type SetLog } from "@/db/schema";
+import {
+  exerciseNotes,
+  exerciseSwaps,
+  oneRms,
+  sessions,
+  setLogs,
+  settings,
+  weeklyReviews,
+  type Session,
+  type SetLog,
+} from "@/db/schema";
 import { computeOneRms, type OneRmInfo, type OneRmSetRow } from "./one-rm";
 import { getActiveProgram } from "./active-program";
 import type { ProgramModel } from "./program-model";
@@ -12,6 +24,7 @@ export type AppSettings = {
   bodyweight: number | null;
   /** Max heart rate used for the HR zones of imported workouts. */
   maxHr: number | null;
+  historicalBasis: "current" | "recorded" | "approximate";
   /** 1RMs in force: the typed number, raised by any logged set that estimates higher (never lowered). */
   oneRms: Record<string, number | null>;
   oneRmInfo: Record<string, OneRmInfo>;
@@ -33,9 +46,21 @@ export type OneRmScope = {
 /** Done strength sets (any program) of exercises that raise a 1RM, with what computeOneRms needs. */
 export async function getOneRmSets(names?: string[]): Promise<OneRmSetRow[]> {
   const exerciseNames = names ?? (await getActiveProgram()).lifts.flatMap((l) => l.exercises);
+  return loadOneRmSets(JSON.stringify([...new Set(exerciseNames)].sort()));
+}
+
+const loadOneRmSets = cache(async (key: string): Promise<OneRmSetRow[]> => {
+  const exerciseNames: string[] = JSON.parse(key);
   if (!exerciseNames.length) return [];
   const rows = await db
-    .select({ log: setLogs, date: sessions.date, week: sessions.week, day: sessions.day, bodyweight: sessions.bodyweight, programId: sessions.programId })
+    .select({
+      log: setLogs,
+      date: sessions.date,
+      week: sessions.week,
+      day: sessions.day,
+      bodyweight: sessions.bodyweight,
+      programId: sessions.programId,
+    })
     .from(setLogs)
     .innerJoin(sessions, eq(setLogs.sessionId, sessions.id))
     .where(and(inArray(setLogs.exerciseName, exerciseNames), eq(setLogs.done, true), eq(sessions.kind, "strength")));
@@ -53,7 +78,7 @@ export async function getOneRmSets(names?: string[]): Promise<OneRmSetRow[]> {
     bodyweight: num(r.bodyweight),
     updatedAt: r.log.updatedAt.toISOString(),
   }));
-}
+});
 
 /**
  * Week scopes are about the active program: its own sets by week; sets of other programs count as "before"
@@ -78,20 +103,59 @@ export async function getOneRmManual(): Promise<{ manual: Record<string, number 
   return { manual, since };
 }
 
-/** Settings and the 1RMs in force; `forProgram` measures them for another program (its export), else the active one. */
+// Check for the additive migration once per request during a rolling deployment.
+export const hasReviewHistory = cache(async () => {
+  const result = await db.execute(sql`SELECT to_regclass('public.training_settings_history')::text AS name`);
+  return !!result.rows[0]?.name;
+});
+
+const currentValues = cache(async () => {
+  const [[row], values] = await Promise.all([db.select().from(settings).where(eq(settings.id, 1)), getOneRmManual()]);
+  return { bodyweight: num(row?.bodyweight), maxHr: row?.maxHr ?? null, ...values };
+});
+
+async function valuesAt(scope: OneRmScope, program: ProgramModel) {
+  const week = scope.beforeWeek ?? (scope.untilWeek == null ? null : scope.untilWeek + 1);
+  if (week == null && !program.finishedAt) return { ...(await currentValues()), historicalBasis: "current" as const };
+  if (await hasReviewHistory()) {
+    // Brisbane has a fixed UTC+10 offset. The end boundary is exclusive.
+    const boundary = new Date(weekStartDate(program.startDate, week ?? program.weeks + 1) + "T00:00:00+10:00");
+    const until = program.finishedAt && program.finishedAt < boundary ? program.finishedAt : boundary;
+    const [row] = (
+      await db.execute(sql`
+      WITH selected AS (
+        SELECT *, 'recorded' AS basis FROM training_settings_history
+        WHERE recorded_at < ${until.toISOString()}::timestamptz ORDER BY recorded_at DESC, id DESC LIMIT 1
+      )
+      SELECT * FROM selected UNION ALL
+      (SELECT *, 'approximate' AS basis FROM training_settings_history
+       WHERE NOT EXISTS (SELECT 1 FROM selected) ORDER BY recorded_at,id LIMIT 1)`)
+    ).rows;
+    if (row)
+      return {
+        bodyweight: row.bodyweight == null ? null : Number(row.bodyweight),
+        maxHr: row.max_hr == null ? null : Number(row.max_hr),
+        manual: row.manual as Record<string, number | null>,
+        since: row.since_values as Record<string, string>,
+        historicalBasis: row.basis as "recorded" | "approximate",
+      };
+  }
+  return { ...(await currentValues()), historicalBasis: "approximate" as const };
+}
+
+/** Settings and the 1RMs in force, with optional historical boundaries. */
 export async function getSettings(scope: OneRmScope = {}, forProgram?: ProgramModel): Promise<AppSettings> {
   const program = forProgram ?? (await getActiveProgram());
-  const [[row], sets, { manual, since }] = await Promise.all([
-    db.select().from(settings).where(eq(settings.id, 1)),
+  const [{ bodyweight, maxHr, manual, since, historicalBasis }, sets] = await Promise.all([
+    valuesAt(scope, program),
     getOneRmSets(program.lifts.flatMap((l) => l.exercises)),
-    getOneRmManual(),
   ]);
-  const bodyweight = num(row?.bodyweight);
   const oneRmInfo = computeOneRms(program.lifts, manual, since, scopeSets(sets, scope, program), bodyweight);
   return {
     startDate: program.startDate,
     bodyweight,
-    maxHr: row?.maxHr ?? null,
+    maxHr,
+    historicalBasis,
     oneRms: Object.fromEntries(program.lifts.map((l) => [l.key, oneRmInfo[l.key].value])),
     oneRmInfo,
     oneRmSince: since,
@@ -110,7 +174,12 @@ export async function getWeekSessions(week: number, programId?: string): Promise
 
 /** Sessions of the active program (or the one given), newest first. */
 export async function getAllSessions(programId?: string): Promise<Session[]> {
-  return db.select().from(sessions).where(await inProgram(programId)).orderBy(desc(sessions.date), desc(sessions.createdAt));
+  // A heart-rate series can contain thousands of samples. Only the single-session views chart it.
+  return db
+    .select({ ...getTableColumns(sessions), hrSeries: sql<null>`NULL` })
+    .from(sessions)
+    .where(await inProgram(programId))
+    .orderBy(desc(sessions.date), desc(sessions.createdAt));
 }
 
 export async function getSessionById(id: string): Promise<Session | undefined> {
@@ -135,7 +204,15 @@ export async function getSessionLogs(sessionId: string) {
   return { sets, notes, swaps };
 }
 
-export type SwapRecord = { sessionId: string; programId: string; exerciseKey: string; exerciseName: string; week: number; day: string | null; date: string };
+export type SwapRecord = {
+  sessionId: string;
+  programId: string;
+  exerciseKey: string;
+  exerciseName: string;
+  week: number;
+  day: string | null;
+  date: string;
+};
 
 /**
  * ⇄ Swaps with their session's program/week/day/date, newest first. `programId` limits them to one program
@@ -168,28 +245,44 @@ export type LastPerformance = {
  * Most recent logged sets of each exercise name, from sessions other than `excludeSessionId`.
  * `"all"` returns every name ever logged (the logger needs them for exercises swapped in on the phone).
  */
-export async function getLastPerformance(names: string[] | "all", excludeSessionId?: string): Promise<Record<string, LastPerformance>> {
+export async function getLastPerformance(
+  names: string[] | "all",
+  excludeSessionId?: string,
+): Promise<Record<string, LastPerformance>> {
   if (names !== "all" && names.length === 0) return {};
   const where = [eq(setLogs.done, true)];
   if (names !== "all") where.push(inArray(setLogs.exerciseName, names));
   if (excludeSessionId) where.push(ne(setLogs.sessionId, excludeSessionId));
-  const rows = await db
-    .select({ log: setLogs, date: sessions.date, week: sessions.week, day: sessions.day })
+  const ranked = db
+    .select({
+      sessionId: setLogs.sessionId,
+      exerciseName: setLogs.exerciseName,
+      weightKg: setLogs.weightKg,
+      reps: setLogs.reps,
+      rpe: setLogs.rpe,
+      setNumber: setLogs.setNumber,
+      date: sessions.date,
+      week: sessions.week,
+      day: sessions.day,
+      rank: sql<number>`dense_rank() over (partition by ${setLogs.exerciseName}
+      order by ${sessions.date} desc, ${sessions.createdAt} desc, ${sessions.id} desc)`.as("recency"),
+    })
     .from(setLogs)
     .innerJoin(sessions, eq(setLogs.sessionId, sessions.id))
     .where(and(...where))
-    .orderBy(desc(sessions.date), desc(sessions.createdAt), asc(setLogs.setNumber));
+    .as("ranked");
+  const rows = await db.select().from(ranked).where(eq(ranked.rank, 1)).orderBy(asc(ranked.setNumber));
 
-  const out: Record<string, LastPerformance & { sessionId: string }> = {};
+  const out: Record<string, LastPerformance & { sessionId: string }> = Object.create(null);
   for (const r of rows) {
-    const name = r.log.exerciseName;
+    const name = r.exerciseName;
     const cur = out[name];
-    if (cur && cur.sessionId !== r.log.sessionId) continue; // only the latest session per name
-    const entry = cur ?? { sessionId: r.log.sessionId, date: r.date, week: r.week, day: r.day, sets: [] };
-    entry.sets.push({ weightKg: num(r.log.weightKg), reps: r.log.reps, rpe: num(r.log.rpe) });
+    if (cur && cur.sessionId !== r.sessionId) continue; // only the latest session per name
+    const entry = cur ?? { sessionId: r.sessionId, date: r.date, week: r.week, day: r.day, sets: [] };
+    entry.sets.push({ weightKg: num(r.weightKg), reps: r.reps, rpe: num(r.rpe) });
     out[name] = entry;
   }
-  return out;
+  return { ...out };
 }
 
 /** Set logs of the active program (or the one given) joined with their session, oldest first. */
@@ -223,10 +316,39 @@ export async function getAllExerciseNotes(programId?: string) {
 const reviewsOf = async (programId?: string) => eq(weeklyReviews.programId, programId ?? (await getActiveProgram()).id);
 
 export async function getReviews(programId?: string) {
-  return db.select().from(weeklyReviews).where(await reviewsOf(programId)).orderBy(desc(weeklyReviews.week));
+  return db
+    .select()
+    .from(weeklyReviews)
+    .where(await reviewsOf(programId))
+    .orderBy(desc(weeklyReviews.week));
 }
 
 export async function getReview(week: number, programId?: string) {
-  const [row] = await db.select().from(weeklyReviews).where(and(eq(weeklyReviews.week, week), await reviewsOf(programId)));
+  const [row] = await db
+    .select()
+    .from(weeklyReviews)
+    .where(and(eq(weeklyReviews.week, week), await reviewsOf(programId)));
   return row;
+}
+
+export async function reviewPreferences() {
+  const available = await hasReviewHistory();
+  const allowed = process.env.WEEKLY_REVIEW_ENABLED !== "false";
+  const pref = available ? (await db.execute(sql`SELECT scheduled FROM review_preferences WHERE id=1`)).rows[0] : null;
+  return { available, allowed, scheduled: allowed && pref?.scheduled !== false };
+}
+
+export async function priorReviews(programId: string) {
+  if (!(await hasReviewHistory())) return [];
+  return (
+    await db.execute(sql`SELECT id, week, model, created_at::text AS saved, content, input_summary
+    FROM weekly_review_versions WHERE program_id=${programId} ORDER BY created_at DESC, id DESC`)
+  ).rows as {
+    id: string;
+    week: number;
+    model: string;
+    saved: string;
+    content: string;
+    input_summary: string;
+  }[];
 }

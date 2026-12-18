@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 
 export default async function ImportPage({ searchParams }: { searchParams: Promise<{ target?: string }> }) {
   const { target } = await searchParams;
+  const program = await getActiveProgram();
   const initial: TargetKey = TARGETS.find((t) => t.key === target)?.key ?? "mat";
   const isMat = initial === "mat";
   const week = isMat ? 1 : Math.min((await getActiveProgram()).weeks, Math.max(1, programWeek((await getSettings()).startDate, todayISO())));
@@ -21,7 +22,7 @@ export default async function ImportPage({ searchParams }: { searchParams: Promi
         lead="In Zepp open the workout, export it as FIT and pick the file here. Duration, heart rate and zones are filled in for you."
       />
       <div className="max-w-xl">
-        <ImportForm initialTarget={initial} />
+        <ImportForm programId={program.id} initialTarget={initial} />
       </div>
     </div>
   );

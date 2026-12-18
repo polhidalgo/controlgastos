@@ -8,6 +8,7 @@
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "db:studio": "drizzle-kit studio",
+    "test": "node --test scripts/*.test.cjs && node --import tsx scripts/program-format.test.ts",
     "test:sync": "node --test scripts/offline-queue.test.cjs scripts/sync-server.test.cjs"
   },
   "keywords": [],

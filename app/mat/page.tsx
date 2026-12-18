@@ -3,6 +3,8 @@ import { Arrow, PageHeader, Poster, Toast } from "../components/ui";
 import RpePicker from "../components/RpePicker";
 import ConfirmDelete from "../components/ConfirmDelete";
 import HeartRatePanel from "../components/HeartRatePanel";
+import { getActiveProgram } from "@/lib/active-program";
+import { notFound } from "next/navigation";
 import { deleteSession, saveMatSession } from "@/lib/actions";
 import { getAllSessions, getSessionById, getSettings } from "@/lib/data";
 import { prettyDate, todayISO } from "@/lib/dates";
@@ -17,11 +19,13 @@ const IMPORTED: Record<string, string> = {
   updated: "Workout updated from Zepp",
 };
 
-export default async function MatPage({ searchParams }: { searchParams: Promise<{ id?: string; imported?: string }> }) {
-  const { id, imported } = await searchParams;
+export default async function MatPage({ searchParams }: { searchParams: Promise<{ id?: string; imported?: string; error?:string }> }) {
+  const { id, imported,error } = await searchParams;
+  const program=await getActiveProgram();
   const [settings, existing, all] = await Promise.all([getSettings(), id ? getSessionById(id) : Promise.resolve(undefined), getAllSessions()]);
   const recent = all.filter((s) => s.kind === "mat" && s.id !== id).slice(0, 8);
   const session = existing?.kind === "mat" ? existing : undefined;
+  if (id && session?.programId!==program.id) notFound();
   const hr = session ? heartRateData(session, settings.maxHr) : null;
 
   return (
@@ -39,6 +43,7 @@ export default async function MatPage({ searchParams }: { searchParams: Promise<
           )
         }
       />
+      {error && <p role="alert">Session changed or date is outside the active program. Check the original session before saving.</p>}
       {imported && IMPORTED[imported] && <Toast text={IMPORTED[imported]} />}
       <div className="grid gap-5 md:grid-cols-[1fr_1.2fr] items-start [&>*]:min-w-0">
       {hr ? (
@@ -50,7 +55,8 @@ export default async function MatPage({ searchParams }: { searchParams: Promise<
       )}
       <div className="space-y-4">
       <form action={saveMatSession} className="card p-5 space-y-4">
-        <input type="hidden" name="startDate" value={settings.startDate} />
+        <input type="hidden" name="programId" value={program.id} />
+        <input type="hidden" name="externalId" value={session?.externalId ?? ""}/>
         {session && <input type="hidden" name="id" value={session.id} />}
         <fieldset className="space-y-2">
           <legend className="label mb-2">Type</legend>
@@ -66,7 +72,7 @@ export default async function MatPage({ searchParams }: { searchParams: Promise<
         <div className="field-row grid grid-cols-2 gap-2 [&>*]:min-w-0">
           <label className="space-y-1">
             <span className="label">Date</span>
-            <input type="date" name="date" className="input" defaultValue={session?.date ?? todayISO()} />
+            <input type="date" name="date" readOnly={!!session?.externalId} className="input" defaultValue={session?.date ?? todayISO()} />
           </label>
           <label className="space-y-1">
             <span className="label">Minutes</span>

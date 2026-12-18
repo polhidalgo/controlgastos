@@ -8,7 +8,7 @@ export default function StandardsList({ rows }: { rows: StandardResult[] }) {
         <li key={s.label} className="text-sm well p-3.5">
           <div className="flex justify-between gap-2">
             <span className="font-bold">{s.label}</span>
-            <span className="shrink-0 text-right" style={{ color: "var(--muted)" }}>{s.target}</span>
+            <span className="min-w-0 max-w-[55%] text-right" style={{ color: "var(--muted)" }}>{s.target}</span>
           </div>
           {s.goalText && <p className="text-xs mt-0.5" style={{ color: "var(--muted)" }}>Goal for you: {s.goalText}</p>}
           {s.pct != null ? (

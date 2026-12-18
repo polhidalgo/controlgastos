@@ -51,7 +51,7 @@ export default function HeartRatePanel({ data, title = "Heart rate" }: { data: H
           <div key={s.label} className="well p-3">
             <p className="text-xl font-extrabold tabular-nums leading-none">
               {s.value}
-              {s.unit && <span className="text-xs font-bold ml-0.5" style={{ color: "var(--muted)" }}>{s.unit}</span>}
+              {s.unit && <> <span className="text-xs font-bold" style={{ color: "var(--muted)" }}>{s.unit}</span></>}
             </p>
             <p className="text-[11px] font-bold mt-1" style={{ color: "var(--muted)" }}>{s.label}</p>
           </div>

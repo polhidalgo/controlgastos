@@ -341,7 +341,7 @@ export default function SessionLogger(props: Props) {
   }, 0);
 
   return (
-    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] items-start">
+    <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] items-start [&>*]:min-w-0">
       <div className="space-y-5 min-w-0 order-2 lg:order-1">
         {readiness && readiness !== "green" && (
           <div className="animate-pop rounded-2xl px-4 py-3 text-sm font-semibold flex items-center gap-3 border-2" style={{ borderColor: READINESS_INFO[readiness].color, background: `${READINESS_INFO[readiness].color}14` }}>
@@ -384,13 +384,13 @@ export default function SessionLogger(props: Props) {
                             <span className="chip" style={{ background: "var(--ink)", color: "#fff" }}>
                               {adj.sets !== ex.sets ? `${adj.sets} (${ex.setsLabel})` : ex.setsLabel} × {ex.reps}
                             </span>
-                            <span className="chip">{ex.intensity}</span>
+                            <span className="chip chip-wrap">{ex.intensity}</span>
                             {target != null && (
                               <span className="chip" style={{ background: "var(--yellow)", color: "var(--ink)" }}>
                                 {target} kg · {Math.round((ex.pct ?? 0) * 1000) / 10}%
                               </span>
                             )}
-                            {ex.rest && <span className="chip">⏱ {ex.rest}</span>}
+                            {ex.rest && <span className="chip chip-wrap">⏱ {ex.rest}</span>}
                             {adj.note && <span className="chip" style={{ color: "var(--amber)", background: "#fdf0d9" }}>{adj.note}</span>}
                           </div>
                         </div>

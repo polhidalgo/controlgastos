@@ -84,7 +84,14 @@ export function PageHeader({
       )}
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <h1 className="h-display text-[2.6rem] md:text-[4.2rem]">{title}</h1>
+          <h1
+            className={
+              // Long titles (an imported program's name) at a size that doesn't fill the screen.
+              typeof title === "string" && title.length > 22 ? "h-display text-[1.9rem] md:text-[3rem] leading-[1.05]" : "h-display text-[2.6rem] md:text-[4.2rem]"
+            }
+          >
+            {title}
+          </h1>
           {badge && <span className="badge-black text-lg md:text-[1.9rem] md:py-1.5 md:px-3.5 md:rounded-xl">{badge}</span>}
         </div>
         {right}
@@ -182,7 +189,7 @@ export const POSTERS = {
   lavender: { bg: "linear-gradient(160deg,#efe4ff 0%,#e3d3fb 100%)", fg: "#3a1f6e" },
   pink: { bg: "linear-gradient(160deg,#fbd3ee 0%,#ffd9c7 100%)", fg: "#5b1840" },
   maroon: { bg: "linear-gradient(160deg,#8a1f3d 0%,#6d1430 100%)", fg: "#ffe9ef" },
-  aqua: { bg: "linear-gradient(90deg,#141414 0 42%,#c6eeee 42% 100%)", fg: "#ffffff" },
+  aqua: { bg: "linear-gradient(90deg,#141414 0 56%,#c6eeee 56% 100%)", fg: "#ffffff" },
   teal: { bg: "linear-gradient(160deg,#127a5c 0%,#0d5c46 100%)", fg: "#eafff6" },
   cream: { bg: "linear-gradient(160deg,#f4ecdf 0%,#efe2cc 100%)", fg: "#8a2a20" },
   yellow: { bg: "linear-gradient(160deg,#f6ec4f 0%,#f2e52e 100%)", fg: "#1e1e1e" },
@@ -242,7 +249,7 @@ export function Poster({
     tagTone === "red" ? undefined : tagTone === "ink" ? { background: "var(--ink)" } : { background: "var(--yellow)", color: "var(--ink)" };
   return (
     <div className={`poster ${className}`} style={{ background: p.bg, color: p.fg, minHeight: height }}>
-      {tone === "aqua" && <span className="absolute left-[42%] top-0 bottom-0 w-px bg-white/30" />}
+      {tone === "aqua" && <span className="absolute left-[56%] top-0 bottom-0 w-px bg-white/30" />}
       <div className="relative z-10 p-5 flex flex-col h-full" style={{ minHeight: height, paddingRight: Math.round(artSize * 0.55) }}>
         {eyebrow && <p className="text-xs font-bold opacity-75 uppercase tracking-wider">{eyebrow}</p>}
         <p className="h-display text-[2.6rem] mt-1" style={tone === "aqua" ? { color: "#fff" } : undefined}>
@@ -251,8 +258,15 @@ export function Poster({
         {sub && (
           <p
             className="text-sm font-semibold mt-auto pt-6 opacity-85 max-w-[16rem] leading-snug"
-            // The 3D object sits bottom-right, where the sub line is: keep the text clear of it.
-            style={{ marginRight: Math.round(artSize * 0.3), ...(tone === "aqua" ? { color: "#fff" } : {}) }}
+            // The 3D object sits bottom-right, where the sub line is: keep the text clear of it. On the aqua
+            // poster the white text also stays on the dark panel (left 56 %), where it can be read.
+            style={{
+              ...(tone === "aqua"
+                ? // The object sits on the light panel. % here is of the padded content box, so convert:
+                  // text ends 8 px before the panel edge (56 % of the card).
+                  { color: "#fff", maxWidth: `calc(56% + ${Math.round(0.56 * (20 + Math.round(artSize * 0.55)) - 28)}px)` }
+                : { marginRight: Math.round(artSize * 0.45) }),
+            }}
           >
             {sub}
           </p>

@@ -141,7 +141,7 @@ function LogForm({
           <option value="Other">Other (describe in notes)</option>
         </select>
       </label>
-      <div className="grid grid-cols-2 gap-2">
+      <div className="field-row grid grid-cols-2 gap-2 [&>*]:min-w-0">
         <label className="space-y-1">
           <span className="label">Date</span>
           <input type="date" name="date" className="input" defaultValue={session?.date ?? defaultDate} />

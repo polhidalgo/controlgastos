@@ -102,6 +102,23 @@ summary::-webkit-details-marker { display: none; }
     font-weight: 500;
     transition: border-color 0.15s, box-shadow 0.15s;
   }
+  .input { min-width: 0; }
+  /* iOS Safari gives date and time inputs their own minimum width and height: in a two-column row the date
+     spilled under the field next to it. Let them shrink to their column, keep the value on the left and take
+     the same height as a text field. */
+  input.input[type="date"],
+  input.input[type="time"] {
+    -webkit-appearance: none;
+    appearance: none;
+    display: block;
+    min-width: 0;
+    max-width: 100%;
+    text-align: left;
+  }
+  input.input[type="date"]::-webkit-date-and-time-value,
+  input.input[type="time"]::-webkit-date-and-time-value { text-align: left; margin: 0; }
+  /* Rows that mix a date with text fields: every field the same height on every browser. */
+  .field-row .input { height: 2.875rem; }
   .input::placeholder { color: #a7a296; }
   .input:focus { border-color: var(--ink); box-shadow: 0 0 0 4px rgba(242, 229, 46, 0.55); }
   select.input {
@@ -150,6 +167,12 @@ summary::-webkit-details-marker { display: none; }
     background: var(--surface-2);
     color: var(--muted);
     white-space: nowrap;
+  }
+  /* A long chip (rest times, intensity notes) wraps inside its row instead of sticking out on small phones. */
+  .chip-wrap {
+    white-space: normal;
+    max-width: 100%;
+    border-radius: 0.8rem;
   }
   .pill {
     display: inline-flex;

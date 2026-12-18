@@ -13,7 +13,16 @@ import OfflineSetup from "./components/OfflineSetup";
 
 export const dynamic = "force-dynamic";
 
-export default async function TodayPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
+export default async function Today({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
+  const program = await getActiveProgram();
+  return (
+    <div className="contents" data-sc-program={program.id}>
+      <TodayPage searchParams={searchParams} />
+    </div>
+  );
+}
+
+async function TodayPage({ searchParams }: { searchParams: Promise<{ saved?: string }> }) {
   const [{ saved }, settings, reviews, program] = await Promise.all([searchParams, getSettings(), getReviews(), getActiveProgram()]);
   const today = todayISO();
   const week = programWeek(settings.startDate, today);
@@ -28,6 +37,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
         text={`Week 1 starts ${prettyDate(settings.startDate)} — in ${days} day${days === 1 ? "" : "s"}.`}
         actions={
           <>
+            <OfflineSetup precache={["/", `/session/1/${encodeURIComponent(first)}`]} />
             <Link href={`/session/1/${first}`} className="btn btn-primary">Preview Week 1 · {program.session(first)?.name ?? `Day ${first}`}</Link>
             <Link href="/program" className="btn btn-outline">See the {W} weeks</Link>
           </>
@@ -83,7 +93,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
     <div className="space-y-7">
       <PageHeader title="Today" badge={<>🔥 Week {week} of {W}</>} lead={`${meta.meso} · ${prettyDate(today)}. ${todayLine}`} />
       {/* Keep this week's sessions on the phone so they open in the gym without signal. */}
-      <OfflineSetup precache={["/", ...weekCodes.map((d) => `/session/${week}/${d}`)]} />
+      <OfflineSetup precache={["/", ...weekCodes.map((d) => `/session/${week}/${encodeURIComponent(d)}`)]} />
 
       {saved === "mat" && <Toast text="Mat session saved" />}
 

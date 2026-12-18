@@ -10,6 +10,7 @@ import { PageHeader } from "@/app/components/ui";
 export const dynamic = "force-dynamic";
 
 export default async function SessionPage({ params }: { params: Promise<{ week: string; day: string }> }) {
+  const renderedAt = Date.now();
   const { week: w, day: d } = await params;
   const week = Number(w);
   const program = await getActiveProgram();
@@ -49,7 +50,7 @@ export default async function SessionPage({ params }: { params: Promise<{ week: 
   const targets = Object.fromEntries(exercises.map((e) => [e.key, targetLoad(e, settings.oneRms)]));
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6" data-sc-program={program.id}>
       <PageHeader
         back={{ href: "/program", label: "Program" }}
         title={info?.name ?? `Day ${day}`}
@@ -64,6 +65,9 @@ export default async function SessionPage({ params }: { params: Promise<{ week: 
         }
       />
       <SessionLogger
+        key={JSON.stringify([program.id, week, day, session?.id])}
+        programId={program.id}
+        renderedAt={renderedAt}
         week={week}
         day={day}
         exercises={exercises}

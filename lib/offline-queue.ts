@@ -1,132 +1,43 @@
-// Offline-first writes for the session logger. Every change is stored on the phone (IndexedDB) first, then
-// posted to /api/sync in order; nothing is lost when the gym has no signal. Records are keyed by what they
-// change (one per set, note, meta…), so only the latest value of each is kept and re-sending is harmless.
-// Synced records stay ~1.5 days as a journal, re-applied when the page loads from a stale offline copy.
-
-import type { Readiness } from "./program-model";
-
-type StrengthDay = string;
-
-export type SetPayload = {
-  exerciseKey: string;
-  exerciseName: string;
-  setNumber: number;
-  weightKg: number | null;
-  reps: string | null;
-  rpe: number | null;
-  done: boolean;
-};
-export type MetaPatch = { readiness?: Readiness; cmjCm?: number | null; bodyweight?: number | null };
-
-export type Op =
-  | { type: "start"; sessionId: string; week: number; day: StrengthDay; date: string; startedAt: string; readiness: Readiness; cmjCm: number | null; bodyweight: number | null }
-  | { type: "meta"; sessionId: string; patch: MetaPatch }
-  | { type: "set"; sessionId: string; set: SetPayload }
-  | { type: "note"; sessionId: string; exerciseKey: string; note: string }
-  /** ⇄ Swap: the exercise really done in a planned slot (null = back to the plan). */
-  | { type: "swap"; sessionId: string; exerciseKey: string; exerciseName: string | null }
-  | { type: "finish"; sessionId: string; sessionRpe: number | null; durationMin: number | null; notes: string | null; completedAt: string };
-
-export type OpRecord = { key: string; sessionId: string; op: Op; seq: number; synced: boolean; ts: number };
+import { BATCH_SIZE, mergeSet, newId, opKey, problem, sameSlot, type Change, type Result, type Slot } from "./sync-protocol";
+import { legacyChanges, records, removeLegacy, volatileStorage, type Legacy, type RecordState } from "./offline-store";
 
 export type SyncState = {
-  /** Changes stored on the phone that the server doesn't have yet. */
+  initialized: boolean;
   pending: number;
   syncing: boolean;
-  /** Last attempt failed (no signal, server down). */
   offline: boolean;
-  /** The server answered with the login page: the passcode cookie is gone. */
   needsLogin: boolean;
-  /** Changes the server refused (bad data) and that were dropped. */
-  failed: number;
+  volatile: boolean;
+  issues: RecordState[];
+  waiting: RecordState[];
+  legacy: Legacy[];
+  legacyError: boolean;
 };
 
 const JOURNAL_MS = 36 * 3600 * 1000;
-
-export function opKey(op: Op): string {
-  switch (op.type) {
-    case "set":
-      return `${op.sessionId}|set|${op.set.exerciseKey}|${op.set.setNumber}`;
-    case "note":
-      return `${op.sessionId}|note|${op.exerciseKey}`;
-    case "swap":
-      return `${op.sessionId}|swap|${op.exerciseKey}`;
-    default:
-      return `${op.sessionId}|${op.type}`;
-  }
+let state: SyncState = {
+  initialized: false,
+  pending: 0,
+  syncing: false,
+  offline: false,
+  needsLogin: false,
+  volatile: false,
+  issues: [],
+  waiting: [],
+  legacy: [],
+  legacyError: false,
+};
+const acceptedListeners = new Set<(op: Change) => void>();
+export function onAccepted(fn: (op: Change) => void) {
+  acceptedListeners.add(fn);
+  return () => void acceptedListeners.delete(fn);
 }
-
-// ─── Storage (IndexedDB, in-memory fallback) ─────────────────────────────────
-
-const memory = new Map<string, OpRecord>();
-let dbPromise: Promise<IDBDatabase | null> | null = null;
-
-function openDb(): Promise<IDBDatabase | null> {
-  if (!dbPromise) {
-    dbPromise = new Promise((resolve) => {
-      try {
-        const req = indexedDB.open("sc-offline", 1);
-        req.onupgradeneeded = () => req.result.createObjectStore("ops", { keyPath: "key" });
-        req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
-      } catch {
-        resolve(null);
-      }
-    });
-  }
-  return dbPromise;
+export async function hasOutstanding(sessionId: string) {
+  return (await records()).some((r) => r.op.sessionId === sessionId && !r.acceptedAt);
 }
-
-async function store<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
-  const db = await openDb();
-  if (!db) throw new Error("no-idb");
-  return new Promise<T>((resolve, reject) => {
-    const req = fn(db.transaction("ops", mode).objectStore("ops"));
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
-}
-
-async function all(): Promise<OpRecord[]> {
-  try {
-    return await store("readonly", (s) => s.getAll() as IDBRequest<OpRecord[]>);
-  } catch {
-    return [...memory.values()];
-  }
-}
-async function get(key: string): Promise<OpRecord | undefined> {
-  try {
-    return await store("readonly", (s) => s.get(key) as IDBRequest<OpRecord | undefined>);
-  } catch {
-    return memory.get(key);
-  }
-}
-async function put(rec: OpRecord) {
-  try {
-    await store("readwrite", (s) => s.put(rec));
-  } catch {
-    memory.set(rec.key, rec);
-  }
-}
-async function remove(key: string) {
-  try {
-    await store("readwrite", (s) => s.delete(key));
-  } catch {
-    memory.delete(key);
-  }
-}
-
-let lastSeq = 0;
-const nextSeq = () => (lastSeq = Math.max(Date.now() * 1000, lastSeq + 1));
-
-// ─── State for the UI ────────────────────────────────────────────────────────
-
-let state: SyncState = { pending: 0, syncing: false, offline: false, needsLogin: false, failed: 0 };
 const listeners = new Set<(s: SyncState) => void>();
-const idMapListeners = new Set<(map: Record<string, string>) => void>();
-
 function emit(patch: Partial<SyncState>) {
-  state = { ...state, ...patch };
+  state = { ...state, ...patch, volatile: volatileStorage() };
   listeners.forEach((l) => l(state));
 }
 export function subscribe(fn: (s: SyncState) => void) {
@@ -134,165 +45,226 @@ export function subscribe(fn: (s: SyncState) => void) {
   fn(state);
   return () => void listeners.delete(fn);
 }
-/** Called when the server kept a different session id (the day was already started elsewhere). */
-export function onIdMap(fn: (map: Record<string, string>) => void) {
-  idMapListeners.add(fn);
-  return () => void idMapListeners.delete(fn);
+function publish(rows: RecordState[]) {
+  const waiting = rows.filter((r) => !r.acceptedAt);
+  emit({ waiting, pending: waiting.filter((r) => !r.issue).length, issues: waiting.filter((r) => r.issue) });
 }
+const invalid = (op: Change): RecordState["issue"] => {
+  const reason = problem(op);
+  return reason ? { id: op.id, status: "rejected", reason } : undefined;
+};
 
-// ─── Public API ──────────────────────────────────────────────────────────────
+let timer: ReturnType<typeof setTimeout> | undefined;
+const schedule = (ms: number) => {
+  clearTimeout(timer);
+  timer = setTimeout(() => void flush(), ms);
+};
 
-let flushTimer: ReturnType<typeof setTimeout> | null = null;
-
-// Session ids the server replaced (phone id → server id), so a change made under the old id still lands.
-const ALIAS_KEY = "sc-offline-aliases";
-function aliases(): Record<string, string> {
-  try {
-    return JSON.parse(localStorage.getItem(ALIAS_KEY) ?? "{}");
-  } catch {
-    return {};
-  }
-}
-function addAliases(map: Record<string, string>) {
-  try {
-    localStorage.setItem(ALIAS_KEY, JSON.stringify({ ...aliases(), ...map }));
-  } catch {}
-}
-
-/** Store a change on the phone and send it soon. Only the latest value per set/note/meta is kept. */
-export async function enqueue(input: Op) {
-  const alias = aliases()[input.sessionId];
-  const op = alias ? ({ ...input, sessionId: alias } as Op) : input;
+export async function enqueue(op: Change) {
   const key = opKey(op);
-  let next = op;
-  if (op.type === "meta") {
-    const prev = await get(key);
-    if (prev && prev.op.type === "meta") next = { ...op, patch: { ...prev.op.patch, ...op.patch } };
-  }
-  await put({ key, sessionId: op.sessionId, op: next, seq: nextSeq(), synced: false, ts: Date.now() });
-  emit({ pending: (await all()).filter((r) => !r.synced).length });
-  if (flushTimer) clearTimeout(flushTimer);
-  flushTimer = setTimeout(() => void flush(), 250);
+  publish(
+    await records((rows) => {
+      const old = rows.get(key);
+      const pending = old && !old.acceptedAt ? old : undefined;
+      const next = pending ? { ...op, base: pending.op.base } : op;
+      const conflict = pending?.issue?.status === "conflict" ? { ...pending.issue, id: op.id } : undefined;
+      rows.set(key, {
+        key,
+        op: next,
+        updatedAt: Date.now(),
+        attempt: pending?.attempt,
+        issue: conflict ?? invalid(next),
+      });
+    }),
+  );
+  schedule(300);
 }
 
-/** Everything stored for a session (synced or not), oldest first. */
-export async function recordsFor(sessionId: string): Promise<OpRecord[]> {
-  const id = aliases()[sessionId] ?? sessionId;
-  return (await all()).filter((r) => r.sessionId === id).sort((a, b) => a.seq - b.seq);
+// Only overlay confirmed edits if this snapshot predates the server's ACK.
+// Both times come from the server. A fresh page must beat yesterday's journal.
+export async function restore(slot: Slot, sessionId: string | undefined, renderedAt: number) {
+  const relevant = (await records()).filter((r) => sameSlot(r.op, slot) && (!r.acceptedAt || r.acceptedAt >= renderedAt));
+  const id = sessionId ?? relevant.find((r) => r.op.type === "start")?.op.sessionId;
+  return relevant.filter((r) => r.op.sessionId === id);
 }
 
-/** A session started on this phone for that week/day (it may not have reached the server yet). */
-export async function localStart(week: number, day: StrengthDay): Promise<OpRecord | undefined> {
-  return (await all())
-    .filter((r) => r.op.type === "start" && r.op.week === week && r.op.day === day)
-    .sort((a, b) => b.seq - a.seq)[0];
-}
-
-/** True when the server has never seen this session (its start is still only on the phone). */
-export async function isLocalOnly(sessionId: string): Promise<boolean> {
-  const start = await get(`${sessionId}|start`);
-  return !!start && !start.synced;
+export async function confirmed(op: Change) {
+  return (await records()).some((r) => r.op.id === op.id && !!r.acceptedAt);
 }
 
 export async function forgetSession(sessionId: string) {
-  for (const r of await recordsFor(sessionId)) await remove(r.key);
-  emit({ pending: (await all()).filter((r) => !r.synced).length });
+  publish(
+    await records((rows) => {
+      for (const [key, row] of rows) if (row.op.sessionId === sessionId) rows.delete(key);
+    }),
+  );
 }
 
-let running: Promise<void> | null = null;
-let again = false;
-let retryTimer: ReturnType<typeof setTimeout> | null = null;
-let backoff = 0;
+export async function clearLegacy(items: Legacy[]) {
+  await removeLegacy(items);
+  emit({ legacy: await legacyChanges() });
+}
 
-/** Send pending changes now. Safe to call any time; concurrent calls coalesce. */
+export async function resolveIssue(row: RecordState, choice: "server" | "device" | "merge") {
+  publish(
+    await records((rows) => {
+      const cur = rows.get(row.key);
+      if (!cur?.issue || cur.op.id !== row.op.id) return;
+      const { issue, op } = cur;
+      if (op.type === "start") {
+        // The user explicitly chose to adopt the existing start. Child writes
+        // still compare their original values and can conflict independently.
+        const to = issue.status === "conflict" ? issue.existingId : undefined;
+        const children = [...rows.values()].filter((r) => r.op.sessionId === op.sessionId && r.key !== cur.key);
+        if (to && children.some((r) => rows.has(opKey({ ...r.op, sessionId: to })))) return;
+        rows.delete(row.key);
+        for (const child of children) {
+          rows.delete(child.key);
+          if (to) {
+            const edit = { ...child.op, sessionId: to, id: newId() };
+            const key = opKey(edit);
+            rows.set(key, { key, op: edit, issue: invalid(edit), updatedAt: Date.now() });
+          }
+        }
+      } else if (choice !== "server" && issue.status === "conflict") {
+        // A second remote edit after the dialog opened must conflict again.
+        const merged = choice === "merge" ? mergeSet(op, issue.remote) : null;
+        if (choice === "merge" && !merged) return;
+        const edit: Change = { ...op, id: newId(), base: issue.remote };
+        if (edit.type === "set" && merged) edit.value = merged;
+        rows.set(cur.key, { key: cur.key, op: edit, issue: invalid(edit), updatedAt: Date.now() });
+      } else {
+        rows.delete(cur.key);
+      }
+    }),
+  );
+  if ((await records()).some((r) => r.op.id === row.op.id && r.issue)) throw new Error("Edit not resolved");
+  await flush();
+}
+
+// Start must be confirmed before any children. Finish waits for every other
+// change in this session, including permanent failures that require user input.
+function eligible(r: RecordState, pending: RecordState[]) {
+  if (r.issue && !r.attempt) return false;
+  if (r.op.type === "start") return true;
+  return !pending.some(
+    (p) => p.op.sessionId === r.op.sessionId && (p.op.type === "start" || (r.op.type === "finish" && p.op.type !== "finish")),
+  );
+}
+
+async function takeBatch() {
+  const batch: Change[] = [];
+  const rows = await records((all) => {
+    batch.length = 0;
+    const pending = [...all.values()].filter((r) => !r.acceptedAt).sort((a, b) => a.updatedAt - b.updatedAt);
+    for (const r of pending) {
+      if (!eligible(r, pending)) continue;
+      const attempt = r.attempt ?? r.op;
+      if (!r.attempt) all.set(r.key, { ...r, attempt });
+      batch.push(attempt);
+      if (batch.length === BATCH_SIZE) break;
+    }
+  });
+  publish(rows);
+  return batch;
+}
+
+async function commitResults(batch: Change[], results: Result[], serverTime: number) {
+  const byId = new Map(results.map((r) => [r.id, r]));
+  if (
+    !Number.isFinite(serverTime) ||
+    !batch.every((op) => {
+      const result = byId.get(op.id);
+      return result && ["accepted", "rejected", "conflict"].includes(result.status);
+    })
+  )
+    throw new Error("Incomplete sync response");
+  publish(
+    await records((rows) => {
+      for (const attempt of batch) {
+        const key = opKey(attempt);
+        const cur = rows.get(key);
+        if (!cur || cur.attempt?.id !== attempt.id) continue;
+        const result = byId.get(attempt.id)!;
+        const latest = cur.op.id === attempt.id;
+        const next = { ...cur, attempt: undefined };
+        if (result.status === "accepted") {
+          if (latest) rows.set(key, { ...next, acceptedAt: serverTime, issue: undefined });
+          else rows.set(key, { ...next, op: { ...cur.op, base: attempt.value } });
+        } else if (latest || result.status === "conflict") {
+          rows.set(key, { ...next, issue: { ...result, id: cur.op.id } });
+        } else {
+          rows.set(key, { ...next, issue: invalid(cur.op) });
+        }
+      }
+    }),
+  );
+  for (const op of batch) if (op.type === "finish" && (await confirmed(op))) acceptedListeners.forEach((fn) => fn(op));
+}
+
+let backoff = 0;
+async function drain() {
+  for (;;) {
+    const ops = await takeBatch();
+    if (!ops.length) return;
+    emit({ syncing: true });
+    const ctl = new AbortController();
+    const timeout = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const res = await fetch("/api/sync", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ protocol: 2, ops }),
+        signal: ctl.signal,
+        cache: "no-store",
+      });
+      if (res.status === 401 || (res.redirected && new URL(res.url).pathname.startsWith("/login"))) {
+        emit({ needsLogin: true });
+        throw new Error("login");
+      }
+      if (!res.ok) throw new Error("Sync unavailable");
+      const json = await res.json();
+      if (!json?.ok || !Array.isArray(json.results)) throw new Error("Unconfirmed batch");
+      await commitResults(ops, json.results, json.serverTime);
+      backoff = 0;
+      emit({ offline: false, needsLogin: false });
+      const urls = new Set(ops.map((o) => `/session/${o.week}/${encodeURIComponent(o.day)}`));
+      if (typeof navigator !== "undefined")
+        navigator.serviceWorker?.controller?.postMessage({ type: "refresh", urls: ["/", ...urls] });
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+}
+
+let running: Promise<void> | undefined;
+let again = false;
 export function flush(): Promise<void> {
+  clearTimeout(timer);
   if (running) {
     again = true;
     return running;
   }
-  running = sendPending().finally(() => {
-    running = null;
-    if (again) {
-      again = false;
-      void flush();
+  running = (async () => {
+    try {
+      do {
+        again = false;
+        if (typeof navigator !== "undefined" && navigator.locks) await navigator.locks.request("sc-offline-v2-send", drain);
+        else await drain();
+      } while (again);
+    } catch {
+      emit({ offline: true });
+      backoff = Math.min(backoff ? backoff * 2 : 4000, 60000);
+      schedule(backoff);
+    } finally {
+      running = undefined;
+      emit({ syncing: false });
     }
-  });
+  })();
   return running;
 }
 
-async function sendPending() {
-  const pending = (await all()).filter((r) => !r.synced).sort((a, b) => a.seq - b.seq);
-  emit({ pending: pending.length });
-  if (!pending.length) return emit({ syncing: false, offline: false });
-  emit({ syncing: true });
-  try {
-    const ctl = new AbortController();
-    const timeout = setTimeout(() => ctl.abort(), 15000);
-    const res = await fetch("/api/sync", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ ops: pending.map((r) => ({ key: r.key, ...r.op })) }),
-      signal: ctl.signal,
-      cache: "no-store",
-    }).finally(() => clearTimeout(timeout));
-    if (res.redirected && new URL(res.url).pathname.startsWith("/login")) {
-      emit({ needsLogin: true });
-      throw new Error("login");
-    }
-    const json = (res.headers.get("content-type") ?? "").includes("json") ? await res.json() : null;
-    if (!res.ok || !json?.ok) throw new Error(json?.error ?? `HTTP ${res.status}`);
-
-    const idMap: Record<string, string> = json.idMap ?? {};
-    const failed = new Set<string>(json.failed ?? []);
-    if (Object.keys(idMap).length) {
-      addAliases(idMap);
-      await remap(idMap);
-      idMapListeners.forEach((l) => l(idMap));
-    }
-    // Mark as synced unless it changed while the request was in flight.
-    for (const r of pending) {
-      const key = rekey(r.key, idMap);
-      const cur = await get(key);
-      if (cur && cur.seq === r.seq) await put({ ...cur, synced: true });
-    }
-    backoff = 0;
-    emit({ syncing: false, offline: false, needsLogin: false, failed: state.failed + failed.size });
-    refreshCachedPage();
-  } catch {
-    emit({ syncing: false, offline: true });
-    backoff = Math.min(backoff ? backoff * 2 : 4000, 60000);
-    if (retryTimer) clearTimeout(retryTimer);
-    retryTimer = setTimeout(() => void flush(), backoff);
-  }
-  const left = (await all()).filter((r) => !r.synced).length;
-  emit({ pending: left });
-  if (left && !state.offline) again = true;
-}
-
-const rekey = (key: string, idMap: Record<string, string>) => {
-  const [sid, ...rest] = key.split("|");
-  return idMap[sid] ? [idMap[sid], ...rest].join("|") : key;
-};
-
-async function remap(idMap: Record<string, string>) {
-  for (const r of await all()) {
-    const to = idMap[r.sessionId];
-    if (!to) continue;
-    const op = { ...r.op, sessionId: to } as Op;
-    await remove(r.key);
-    await put({ ...r, key: opKey(op), sessionId: to, op });
-  }
-}
-
-/** After a sync, refresh the offline copy of the page so it matches the server. */
-function refreshCachedPage() {
-  try {
-    navigator.serviceWorker?.controller?.postMessage({ type: "refresh", urls: [location.pathname] });
-  } catch {}
-}
-
 let started = false;
-/** Retry on reconnect, when the app comes back to the foreground, and every 30 s while something is pending. */
 export function startAutoSync() {
   if (started || typeof window === "undefined") return;
   started = true;
@@ -301,12 +273,16 @@ export function startAutoSync() {
     if (document.visibilityState === "visible") void flush();
   });
   setInterval(() => {
-    if (state.pending) void flush();
+    if (state.pending && !state.needsLogin) void flush();
   }, 30000);
-  void (async () => {
-    // Drop journal entries that are synced and old.
-    const now = Date.now();
-    for (const r of await all()) if (r.synced && now - r.ts > JOURNAL_MS) await remove(r.key);
-    await flush();
-  })();
+  const old = legacyChanges()
+    .then((legacy) => emit({ legacy }))
+    .catch(() => emit({ legacyError: true }));
+  const current = records((rows) => {
+    for (const [key, r] of rows) if (r.acceptedAt && Date.now() - r.updatedAt > JOURNAL_MS) rows.delete(key);
+  }).then(publish);
+  void Promise.all([old, current]).then(() => {
+    emit({ initialized: true });
+    return flush();
+  });
 }

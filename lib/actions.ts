@@ -1,18 +1,19 @@
 "use server";
 
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { db } from "@/db";
-import { exerciseNotes, exerciseSwaps, oneRms, programs, sessions, setLogs, settings } from "@/db/schema";
-import { getActiveProgram, getProgram } from "./active-program";
+import { oneRms, programs, sessions, settings } from "@/db/schema";
+import { deleteIfUnchanged } from "./sync";
+import type { SessionSnapshot, Slot } from "./sync-protocol";
+import { getActiveProgram } from "./active-program";
 import { programWeek, todayISO } from "./dates";
 import { AUTH_COOKIE, authToken, safeNext } from "./auth";
 import { generateWeeklyReview } from "./review";
 import { importWorkout, resolveTarget } from "./workout-import";
 import { FitImportError } from "./fit-import";
-import type { Readiness } from "./program-model";
 import { getSettings } from "./data";
 import { activateProgram, deleteDraft, isMonday } from "./program-admin";
 
@@ -28,137 +29,15 @@ const strOrNull = (v: FormDataEntryValue | string | null | undefined) => {
 
 // ─── Strength sessions ────────────────────────────────────────────────────────
 
-export async function startStrengthSession(input: {
-  week: number;
-  day: string;
-  readiness: Readiness;
-  cmjCm?: number | null;
-  bodyweight?: number | null;
-  /** Offline start: the phone picks the id, the date and the start time. */
-  id?: string;
-  date?: string;
-  startedAt?: string;
-}): Promise<string> {
-  const program = await getActiveProgram();
-  if (!Number.isInteger(input.week) || input.week < 1 || input.week > program.weeks || !program.codes.includes(input.day)) {
-    throw Object.assign(new Error(`No session ${input.day} in week ${input.week} of ${program.name}`), { code: "22023" });
-  }
-  const values = {
-    readiness: input.readiness,
-    cmjCm: input.cmjCm != null ? String(input.cmjCm) : null,
-    bodyweight: input.bodyweight != null ? String(input.bodyweight) : null,
-  };
-  const [row] = await db
-    .insert(sessions)
-    .values({
-      ...(input.id ? { id: input.id } : {}),
-      ...(input.startedAt ? { createdAt: new Date(input.startedAt) } : {}),
-      programId: program.id,
-      kind: "strength",
-      week: input.week,
-      day: input.day,
-      date: input.date ?? todayISO(),
-      ...values,
-    })
-    .onConflictDoUpdate({
-      target: [sessions.programId, sessions.kind, sessions.week, sessions.day],
-      targetWhere: sql`kind IN ('strength', 'conditioning')`,
-      set: values,
-    })
-    .returning({ id: sessions.id });
-  revalidatePath("/");
-  return row.id;
-}
-
-export async function updateSessionMeta(
-  sessionId: string,
-  patch: { readiness?: Readiness; cmjCm?: number | null; bodyweight?: number | null },
-) {
-  const set: Partial<typeof sessions.$inferInsert> = {};
-  if (patch.readiness) set.readiness = patch.readiness;
-  if (patch.cmjCm !== undefined) set.cmjCm = patch.cmjCm == null ? null : String(patch.cmjCm);
-  if (patch.bodyweight !== undefined) set.bodyweight = patch.bodyweight == null ? null : String(patch.bodyweight);
-  if (Object.keys(set).length) await db.update(sessions).set(set).where(eq(sessions.id, sessionId));
-}
-
-export async function saveSet(input: {
-  sessionId: string;
-  exerciseKey: string;
-  exerciseName: string;
-  setNumber: number;
-  weightKg: number | null;
-  reps: string | null;
-  rpe: number | null;
-  done: boolean;
-}) {
-  const values = {
-    weightKg: input.weightKg == null ? null : String(input.weightKg),
-    reps: input.reps,
-    rpe: input.rpe == null ? null : String(input.rpe),
-    done: input.done,
-    updatedAt: new Date(),
-  };
-  await db
-    .insert(setLogs)
-    .values({ sessionId: input.sessionId, exerciseKey: input.exerciseKey, setNumber: input.setNumber, ...values, exerciseName: input.exerciseName })
-    // The phone always sends the exercise really done (after a ⇄ Swap), so the name follows the latest save.
-    .onConflictDoUpdate({ target: [setLogs.sessionId, setLogs.exerciseKey, setLogs.setNumber], set: { ...values, exerciseName: input.exerciseName } });
-}
-
-/**
- * ⇄ Swap: record what was really done in a planned slot (null, or the planned name, undoes it) and rename the
- * slot's sets, so history, 1RMs, charts and the review follow the real exercise.
- */
-export async function saveSwap(sessionId: string, exerciseKey: string, exerciseName: string | null) {
-  const [sess] = await db.select({ programId: sessions.programId }).from(sessions).where(eq(sessions.id, sessionId));
-  const program = sess ? await getProgram(sess.programId) : null;
-  const planned = program?.exerciseByKey(exerciseKey)?.name;
-  if (!planned) return;
-  const real = exerciseName?.trim().replace(/\s+/g, " ") || null;
-  const slot = and(eq(setLogs.sessionId, sessionId), eq(setLogs.exerciseKey, exerciseKey));
-  if (!real || real === planned) {
-    await db.delete(exerciseSwaps).where(and(eq(exerciseSwaps.sessionId, sessionId), eq(exerciseSwaps.exerciseKey, exerciseKey)));
-    await db.update(setLogs).set({ exerciseName: planned }).where(slot);
-    return;
-  }
-  await db
-    .insert(exerciseSwaps)
-    .values({ sessionId, exerciseKey, exerciseName: real, updatedAt: new Date() })
-    .onConflictDoUpdate({ target: [exerciseSwaps.sessionId, exerciseSwaps.exerciseKey], set: { exerciseName: real, updatedAt: new Date() } });
-  await db.update(setLogs).set({ exerciseName: real }).where(slot);
-}
-
-export async function saveExerciseNote(sessionId: string, exerciseKey: string, note: string) {
-  const text = note.trim();
-  if (!text) {
-    await db.delete(exerciseNotes).where(and(eq(exerciseNotes.sessionId, sessionId), eq(exerciseNotes.exerciseKey, exerciseKey)));
-    return;
-  }
-  await db
-    .insert(exerciseNotes)
-    .values({ sessionId, exerciseKey, note: text })
-    .onConflictDoUpdate({ target: [exerciseNotes.sessionId, exerciseNotes.exerciseKey], set: { note: text } });
-}
-
-export async function completeSession(
-  sessionId: string,
-  input: { sessionRpe: number | null; durationMin: number | null; notes: string | null; completedAt?: string },
-) {
-  await db
-    .update(sessions)
-    .set({
-      status: "completed",
-      completedAt: input.completedAt ? new Date(input.completedAt) : new Date(),
-      sessionRpe: input.sessionRpe == null ? null : String(input.sessionRpe),
-      durationMin: input.durationMin,
-      notes: input.notes?.trim() || null,
-    })
-    .where(eq(sessions.id, sessionId));
-  revalidatePath("/", "layout");
+// Delete online only, after the outbox drains. A stale page cannot delete another block's session.
+export async function deleteStrengthSession(id: string, slot: Slot, snapshot: SessionSnapshot) {
+  const deleted = await deleteIfUnchanged(slot, id, snapshot);
+  if (deleted) revalidatePath("/", "layout");
+  return deleted;
 }
 
 export async function deleteSession(sessionId: string, redirectTo = "/") {
-  await db.delete(sessions).where(eq(sessions.id, sessionId));
+  await db.delete(sessions).where(and(eq(sessions.id, sessionId), ne(sessions.kind, "strength")));
   revalidatePath("/", "layout");
   redirect(redirectTo);
 }

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Art, Wordmark } from "./ui";
+import SyncNotice from "./SyncNotice";
 import OfflineSetup from "./OfflineSetup";
 
 const ICONS: Record<string, React.ReactNode> = {
@@ -129,7 +130,7 @@ export default function Shell({ children }: { children: React.ReactNode }) {
       </div>
 
       <div className="lg:pl-[248px]">
-        <main className="mx-auto max-w-6xl px-4 pt-3 md:px-8 md:pt-6 lg:px-12 lg:pt-14">{children}</main>
+        <main className="mx-auto max-w-6xl px-4 pt-3 md:px-8 md:pt-6 lg:px-12 lg:pt-14"><SyncNotice />{children}</main>
         <div className="lg:hidden h-32" aria-hidden />
         <footer className="hidden lg:block mx-auto max-w-6xl px-12 pt-14 pb-10">
           <div className="rounded-[2rem] py-14 flex flex-col items-center gap-4 overflow-hidden" style={{ background: "var(--sidebar)" }}>

@@ -20,14 +20,14 @@ export default async function ConditioningPage({
   searchParams,
 }: {
   params: Promise<{ week: string }>;
-  searchParams: Promise<{ saved?: string }>;
+  searchParams: Promise<{ saved?: string; error?:string }>;
 }) {
   const week = Number((await params).week);
   const program = await getActiveProgram();
   const c = Number.isInteger(week) && week >= 1 && week <= program.weeks ? program.conditioningWeek(week) : undefined;
   if (!c) notFound();
   const W = program.weeks;
-  const { saved } = await searchParams;
+  const { saved,error } = await searchParams;
   const [settings, main, optional] = await Promise.all([
     getSettings(),
     getPlannedSession("conditioning", week, "main", program.id),
@@ -59,6 +59,7 @@ export default async function ConditioningPage({
         }
       />
 
+      {error && <p role="alert">Session changed or date belongs to another week. Review the slot before saving.</p>}
       {saved && <Toast text={`${saved === "optional" ? "Optional" : "Main"} session saved`} />}
 
       <div className="grid gap-5 md:grid-cols-[1.25fr_1fr] items-start stagger [&>*]:min-w-0">
@@ -101,14 +102,15 @@ export default async function ConditioningPage({
         const hr = s ? heartRateData(s, settings.maxHr) : null;
         return hr ? <HeartRatePanel key={s!.id} data={hr} title={`Heart rate · ${s!.day === "optional" ? "optional" : "main"} session`} /> : null;
       })}
-      <LogForm week={week} day="main" title="Log main session" options={[c.main, c.alternative]} session={main} defaultDate={defaultDate} />
-      <LogForm week={week} day="optional" title="Log optional session" options={[c.optional]} session={optional} defaultDate={defaultDate} />
+      <LogForm programId={program.id} week={week} day="main" title="Log main session" options={[c.main, c.alternative]} session={main} defaultDate={defaultDate} />
+      <LogForm programId={program.id} week={week} day="optional" title="Log optional session" options={[c.optional]} session={optional} defaultDate={!inWeek && program.optionalConditioningOffset>=0 ? weekDayDate(program.startDate,week,program.optionalConditioningOffset) : defaultDate} />
       </div>
     </div>
   );
 }
 
 function LogForm({
+  programId,
   week,
   day,
   title,
@@ -116,6 +118,7 @@ function LogForm({
   session,
   defaultDate,
 }: {
+  programId:string;
   week: number;
   day: "main" | "optional";
   title: string;
@@ -126,6 +129,9 @@ function LogForm({
   return (
     <div className="space-y-1">
     <form action={saveConditioning} className={`card p-5 space-y-4 ${day === "main" && !session ? "card-featured" : ""}`}>
+      <input type="hidden" name="programId" value={programId}/>
+      <input type="hidden" name="id" value={session?.id ?? ""}/>
+      <input type="hidden" name="externalId" value={session?.externalId ?? ""}/>
       <input type="hidden" name="week" value={week} />
       <input type="hidden" name="day" value={day} />
       <div className="flex items-center justify-between">
@@ -144,7 +150,7 @@ function LogForm({
       <div className="field-row grid grid-cols-2 gap-2 [&>*]:min-w-0">
         <label className="space-y-1">
           <span className="label">Date</span>
-          <input type="date" name="date" className="input" defaultValue={session?.date ?? defaultDate} />
+          <input type="date" name="date" readOnly={!!session?.externalId} className="input" defaultValue={session?.date ?? defaultDate} />
         </label>
         <label className="space-y-1">
           <span className="label">Minutes</span>

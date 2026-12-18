@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { programs } from "@/db/schema";
 import { getActiveProgram, getProgram } from "@/lib/active-program";
-import { activateProgramForm, deleteDraftProgram } from "@/lib/actions";
+import { cancelProgramStart, activateProgramForm, deleteDraftProgram } from "@/lib/actions";
 import { prettyDate, programWeek, todayISO, WEEKDAYS } from "@/lib/dates";
 import { isMainLift, isWarmup } from "@/lib/program-model";
 import { standardResults } from "@/lib/program-format/standards";
@@ -36,19 +36,20 @@ export default async function ProgramPreviewPage({
 }) {
   const { id } = await params;
   if (!UUID.test(id)) notFound();
+  await getActiveProgram();
   const [{ error, imported }, program, active, settings, [row]] = await Promise.all([
     searchParams,
     getProgram(id),
     getActiveProgram(),
     getSettings(),
-    db.select({ issues: programs.issues, sourceName: programs.sourceName }).from(programs).where(eq(programs.id, id)),
+    db.select({ startDate: programs.startDate, issues: programs.issues, sourceName: programs.sourceName }).from(programs).where(eq(programs.id, id)),
   ]);
   if (!program || !row) notFound();
   const def = program.def;
   const isDraft = program.status === "draft";
   const today = todayISO();
-  const activeWeek = programWeek(active.startDate, today);
-  const activeRunning = active.id !== program.id && activeWeek >= 1 && activeWeek <= active.weeks;
+
+
   const sameAsActive = active.id !== program.id && stableJson(active.def) === stableJson(def);
   const warnings = row.issues ?? [];
   const exerciseCount = program.exercises.length;
@@ -82,16 +83,18 @@ export default async function ProgramPreviewPage({
           {sameAsActive && <p className="text-sm font-bold">This file is identical to the program in use.</p>}
           <ul className="text-sm space-y-1.5" style={{ color: "#3b3934" }}>
             <li>
-              • <b>{active.name}</b> is archived as finished{activeRunning ? <> — <b>it is in week {activeWeek} of {active.weeks}</b>, so it stops now</> : ""}. Its sessions, reviews and export stay.
+              • <b>{active.name}</b> stays in use until the selected Monday. Choosing a past date switches immediately. Logged sessions and reviews stay with their original program.
             </li>
             <li>• Your 1RMs and the &quot;last time&quot; of each exercise carry over (by exercise name).</li>
             <li>• Today, Program, Guide, Progress and the weekly review switch to this program from the start Monday.</li>
           </ul>
+          {row.startDate && <form action={cancelProgramStart.bind(null,program.id)}><p>Scheduled for {prettyDate(row.startDate)}</p><button className="pill">Cancel scheduled start</button></form>}
           <form action={activateProgramForm} className="flex flex-wrap items-end gap-3">
+            <input type="hidden" name="activeId" value={active.id}/>
             <input type="hidden" name="id" value={program.id} />
             <label className="block space-y-1">
               <span className="label">Week 1 starts (a Monday)</span>
-              <input type="date" name="startDate" className="input" defaultValue={nextMonday(today)} required />
+              <input type="date" name="startDate" className="input" defaultValue={row.startDate ?? nextMonday(today)} required />
             </label>
             <StartProgramButton />
           </form>

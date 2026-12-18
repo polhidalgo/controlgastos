@@ -72,7 +72,6 @@ export default async function SessionPage({ params }: { params: Promise<{ week: 
         day={day}
         exercises={exercises}
         targets={targets}
-        plannedContacts={program.plannedContacts(week, day)}
         session={
           session
             ? {

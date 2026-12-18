@@ -3,8 +3,8 @@
 import "server-only";
 import { getAllExerciseNotes, getAllSessions, getAllSetLogs, getAllSwaps, getOneRmSets, getSettings, scopeSets } from "../data";
 import { prettyDate, programWeek, todayISO, weekDayDate, weekStartDate } from "../dates";
-import { contactsDone, tonnage, type LoggedSet } from "../metrics";
-import { estimateE1rm, floorHalf, type LiftKind } from "../one-rm";
+import { contactsDone, exerciseEstimate,sessionLoad,weeklyPlan, tonnage, type LoggedSet } from "../metrics";
+import { estimateE1rm, floorHalf,  } from "../one-rm";
 import type { ProgramModel } from "../program-model";
 import { setText, topSet } from "../review-history";
 import { exerciseKey, type ProgramDefinition } from "./definition";
@@ -79,7 +79,7 @@ export type Progression = {
 
 const NOISE = 2.5; // % — e1RM changes inside ±2.5 % are noise
 export const verdictOf = (first: number | null, last: number | null, points: number): { pct: number | null; verdict: Verdict } => {
-  if (!points || first == null || last == null) return { pct: null, verdict: "No data" };
+  if (!points || first == null || first===0 || last == null) return { pct: null, verdict: "No data" };
   if (points < 2) return { pct: null, verdict: "Only 1 week" };
   const pct = Math.round(((last - first) / first) * 1000) / 10;
   return { pct, verdict: pct >= NOISE ? "Improved" : pct <= -NOISE ? "Dropped" : "Maintained" };
@@ -101,11 +101,11 @@ export async function buildProgression(program: ProgramModel): Promise<Progressi
     getAllSwaps(program.id),
     getOneRmSets(program.lifts.flatMap((l) => l.exercises)),
   ]);
-  const today = todayISO();
+  const today = program.finishedAt ? todayISO(program.finishedAt) : todayISO();
   const startDate = settings.startDate;
   const endDate = weekDayDate(startDate, def.weeks, 6);
   const currentWeek = Math.min(def.weeks, Math.max(0, programWeek(startDate, today)));
-  const finished = today > endDate;
+  const finished = program.status==="finished" || today > endDate;
   const bwFallback = settings.bodyweight;
   const exByKey = new Map(def.exercises.map((e) => [exerciseKey(e), e]));
   const phaseOf = (w: number) => def.phases.find((p) => w >= p.fromWeek && w <= p.toWeek)?.name ?? "";
@@ -147,7 +147,7 @@ export async function buildProgression(program: ProgramModel): Promise<Progressi
   // ── Standards, at the start and now
   const bw = settings.bodyweight;
   const at = (oneRms: Record<string, number | null>) => standardResults(def.standards, def.lifts, oneRms, bw);
-  const s0 = at(startSettings.oneRms);
+  const s0 = standardResults(def.standards, def.lifts, startSettings.oneRms, startSettings.bodyweight);
   const s1 = at(settings.oneRms);
   const standards = s1.map((s, i) => ({
     label: s.label,
@@ -173,31 +173,32 @@ export async function buildProgression(program: ProgramModel): Promise<Progressi
     rpe: num(s.rpe),
     done: s.done,
   }));
-  const doneSessions = new Set(logged.filter((s) => s.done).map((s) => s.sessionId));
+
   const weekly = Array.from({ length: def.weeks }, (_, i) => {
     const w = i + 1;
     const codes = [...new Set(def.exercises.filter((e) => e.week === w).map((e) => e.session))];
     const ws = sessions.filter((s) => s.week === w);
     const st = ws.filter((s) => s.kind === "strength");
+    const adjusted=weeklyPlan(program,w,ws);
     const ids = new Set(st.map((s) => s.id));
     const sets = logged.filter((s) => ids.has(s.sessionId));
     const work = (s: { exerciseKey: string }) => exByKey.get(s.exerciseKey)?.type !== "Warm-up";
     const rpes = st.map((s) => Number(s.sessionRpe)).filter((n) => n > 0);
     const cmjs = st.map((s) => Number(s.cmjCm)).filter((n) => n > 0);
     const bws = st.map((s) => Number(s.bodyweight)).filter((n) => n > 0);
-    const load = (kind: string) => ws.filter((s) => s.kind === kind).reduce((sum, s) => sum + (Number(s.sessionRpe) || 0) * (s.durationMin ?? 0), 0);
+    const load = (kind: string) => ws.filter((s) => s.kind === kind).reduce((sum, s) => sum + sessionLoad(s), 0);
     const cmj = r1(mean(cmjs));
     return {
       week: w,
       phase: phaseOf(w),
       reached: weekStartDate(startDate, w) <= today,
-      sessionsDone: st.filter((s) => s.status === "completed" || doneSessions.has(s.id)).length,
+      sessionsDone: st.filter((s) => s.status === "completed").length,
       sessionsPlanned: codes.length,
       setsDone: sets.filter((s) => s.done && work(s)).length,
-      setsPlanned: def.exercises.filter((e) => e.week === w && e.type !== "Warm-up").reduce((sum, e) => sum + e.sets, 0),
+      setsPlanned:adjusted.sets,
       tonnage: Math.round(tonnage(sets)),
       contactsDone: contactsDone(sets, program),
-      contactsPlanned: def.exercises.filter((e) => e.week === w).reduce((sum, e) => sum + e.sets * e.contactsPerSet, 0),
+      contactsPlanned:adjusted.contacts,
       avgRpe: r1(mean(rpes)),
       strengthLoad: load("strength"),
       matSessions: ws.filter((s) => s.kind === "mat").length,
@@ -213,7 +214,7 @@ export async function buildProgression(program: ProgramModel): Promise<Progressi
   });
 
   // ── Every loaded exercise: first vs last time
-  type Occ = { week: number; sets: LoggedSet[] };
+  type Occ = { week: number; sets: (LoggedSet & {sessionId:string})[] };
   const byName = new Map<string, { type: string; swappedFor: Set<string>; occ: Map<number, Occ> }>();
   for (const s of logged) {
     const sess = sessionById.get(s.sessionId);
@@ -227,15 +228,10 @@ export async function buildProgression(program: ProgramModel): Promise<Progressi
     entry.occ.set(sess.week, o);
     byName.set(s.exerciseName, entry);
   }
-  const kindOf = (name: string): LiftKind => {
-    const l = program.liftFor(name);
-    if (l) return l.kind;
-    return /pull.?ups?|chin.?ups?|\bdips?\b/i.test(name) ? "bodyweight" : "strength";
-  };
-  const best = (name: string, sets: LoggedSet[]) => {
+  const best = (_name: string, sets: Occ["sets"]) => {
     let b: number | null = null;
     for (const s of sets) {
-      const e = estimateE1rm(kindOf(name), s, bwFallback);
+      const e = exerciseEstimate(program,s, num(sessionById.get(s.sessionId)?.bodyweight ?? null) ?? bwFallback);
       if (e != null && (b == null || e > b)) b = floorHalf(e);
     }
     return b;
@@ -321,6 +317,7 @@ export async function buildProgression(program: ProgramModel): Promise<Progressi
   const summary = [
     { label: "Program", value: def.name },
     { label: "Dates", value: `${prettyDate(startDate)} – ${prettyDate(endDate)} (${def.weeks} weeks)` },
+    { label: "Settings history", value: "approximate" === startSettings.historicalBasis || "approximate" === settings.historicalBasis ? "Approximate before tracking began" : "Recorded" },
     { label: "Status", value: finished ? "Finished" : `Week ${currentWeek} of ${def.weeks} (in progress)` },
     { label: "Strength sessions", value: `${done} done of ${plannedToDate} planned so far (${plannedToDate ? Math.round((done / plannedToDate) * 100) : 0} %)` },
     { label: "Lifts improved", value: measured ? `${improved} of ${measured} with 2+ weeks of data (e1RM ≥ +${NOISE} %)` : "Not enough data yet" },
@@ -339,7 +336,7 @@ export async function buildProgression(program: ProgramModel): Promise<Progressi
 
   return {
     program: def.name,
-    exportedOn: today,
+    exportedOn: todayISO(),
     startDate,
     endDate,
     weeks: def.weeks,

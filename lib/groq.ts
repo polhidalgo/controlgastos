@@ -9,7 +9,7 @@ let client: Groq | null = null;
 
 /** Lazily creates the Groq client so a missing key doesn't break module import. */
 export function getGroq(): Groq {
-  if (!client) client = new Groq({ apiKey: process.env.GROQ_API_KEY });
+  if (!client) client = new Groq({ apiKey: process.env.GROQ_API_KEY, maxRetries: 0 });
   return client;
 }
 
@@ -19,28 +19,31 @@ export function stripThink(text: string): string {
 }
 
 /** Runs one chat completion, falling back to the next model on any error. */
-export async function completeWithFallback(system: string, user: string): Promise<{ model: string; text: string }> {
+export async function completeWithFallback(system: string, user: string, deadline: number): Promise<{ model: string; text: string }> {
   if (!process.env.GROQ_API_KEY) throw new Error("GROQ_API_KEY is not set");
-  let lastError: unknown;
-  for (const model of REVIEW_MODELS) {
+  for (const model of new Set(REVIEW_MODELS)) {
+    const remaining = deadline - Date.now();
+    if (remaining < 1000) break;
     try {
-      const res = await getGroq().chat.completions.create({
-        model,
-        temperature: 0.3,
-        max_completion_tokens: 8000,
-        ...(model.startsWith("openai/gpt-oss") ? { reasoning_effort: "medium" as const } : {}),
-        messages: [
-          { role: "system", content: system },
-          { role: "user", content: user },
-        ],
-      });
+      const res = await getGroq().chat.completions.create(
+        {
+          model,
+          temperature: 0.3,
+          max_completion_tokens: 8000,
+          ...(model.startsWith("openai/gpt-oss") ? { reasoning_effort: "medium" as const } : {}),
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: user },
+          ],
+        },
+        { timeout: Math.min(16_000, remaining) },
+      );
       const text = stripThink(res.choices[0]?.message?.content ?? "");
-      if (text) return { model, text };
-      lastError = new Error(`${model} returned an empty answer`);
-    } catch (err) {
-      console.error(`[groq] ${model} failed:`, err instanceof Error ? err.message : err);
-      lastError = err;
+      if (text && res.choices[0]?.finish_reason !== "length" && Date.now() <= deadline) return { model, text };
+    } catch {
+      // Never log a provider payload, which may contain private workout data.
+      console.warn(`[groq] ${model} unavailable`);
     }
   }
-  throw lastError instanceof Error ? lastError : new Error("All Groq models failed");
+  throw new Error("Review provider unavailable or time budget exhausted.");
 }

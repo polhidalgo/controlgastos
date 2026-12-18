@@ -110,6 +110,7 @@ export class ProgramModel {
     readonly def: ProgramDefinition,
     readonly startDate: string,
     readonly status: ProgramStatus = "active",
+    readonly finishedAt: Date | null = null,
   ) {
     this.weeks = def.weeks;
     this.codes = def.sessions.map((s) => s.code);
@@ -219,6 +220,10 @@ export class ProgramModel {
     return this.def.schedule.findIndex((d) => d.plan === "Conditioning");
   }
 
+  get optionalConditioningOffset(): number {
+    return this.def.schedule.findIndex(d => d.plan === "Mat + optional conditioning");
+  }
+
   get hasConditioning(): boolean {
     return this.def.conditioning.length > 0;
   }
@@ -245,9 +250,9 @@ export class ProgramModel {
   }
 
   /** Each exercise once (first time it appears, warm-ups out): what the ⇄ Swap sheet offers. */
-  catalog(): { name: string; block: string; video: string | null }[] {
-    const seen = new Map<string, { name: string; block: string; video: string | null }>();
-    for (const e of this.exercises) if (!isWarmup(e) && !seen.has(e.name)) seen.set(e.name, { name: e.name, block: e.block, video: e.video });
+  catalog(): { name: string; block: string; video: string | null; contactsPerSet:number }[] {
+    const seen = new Map<string, { name: string; block: string; video: string | null; contactsPerSet:number }>();
+    for (const e of this.exercises) if (!isWarmup(e) && !seen.has(e.name)) seen.set(e.name, { name: e.name, block: e.block, video: e.video, contactsPerSet:e.contactsPerSet });
     return [...seen.values()];
   }
 

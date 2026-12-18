@@ -5,7 +5,7 @@ import { standardResults } from "@/lib/program-format/standards";
 import { getActiveProgram } from "@/lib/active-program";
 import StandardsList from "../components/StandardsList";
 import { prettyDate } from "@/lib/dates";
-import { cleanNum, contactsDone, e1rm, repCount, tonnage, type LoggedSet } from "@/lib/metrics";
+import { cleanNum, contactsDone, exerciseEstimate, sessionLoad,weeklyPlan, tonnage, type LoggedSet } from "@/lib/metrics";
 import { isMainLift, possessive } from "@/lib/program-model";
 import { Art, PageHeader, sessionStyle, type ArtName } from "../components/ui";
 import ProgressCharts, { type LiftSeries, type WeekPoint, type SessionPoint } from "./ProgressCharts";
@@ -26,16 +26,23 @@ export default async function ProgressPage() {
     done: s.done,
   }));
 
+  const bySession = new Map<string,typeof logged>();
+  for (const log of logged) {
+    if (!log.done) continue;
+    if (!bySession.has(log.sessionId)) bySession.set(log.sessionId,[]);
+    bySession.get(log.sessionId)!.push(log);
+  }
+
   // e1RM per main lift, best set per session
   const lifts = new Map<string, LiftSeries>();
   for (const s of [...strength].reverse()) {
     const best = new Map<string, { e: number; top: string }>();
-    for (const l of logged.filter((x) => x.sessionId === s.id && x.done)) {
-      const ex = program.exerciseByKey(l.exerciseKey);
-      if (!ex || !isMainLift(ex)) continue;
-      const est = e1rm(l.weightKg, repCount(l.reps), l.rpe);
-      if (est && est > (best.get(l.exerciseName)?.e ?? 0)) {
-        best.set(l.exerciseName, { e: est, top: `${l.weightKg} kg × ${l.reps}${l.rpe != null ? ` @ RPE ${l.rpe}` : ""}` });
+    for (const l of bySession.get(s.id) ?? []) {
+      const ex = program.exerciseOfSet(l);
+      if ((!ex || !isMainLift(ex)) && !program.liftFor(l.exerciseName)) continue;
+      const est = exerciseEstimate(program,l,s.bodyweight==null?settings.bodyweight:Number(s.bodyweight));
+      if (est != null && est > (best.get(l.exerciseName)?.e ?? -Infinity)) {
+        best.set(l.exerciseName, { e: est, top: `${l.weightKg ?? 0} ${program.liftFor(l.exerciseName)?.unit ?? "kg"} × ${l.reps}${l.rpe != null ? ` @ RPE ${l.rpe}` : ""}` });
       }
     }
     for (const [name, b] of best) {
@@ -49,16 +56,15 @@ export default async function ProgressPage() {
   const weeks: WeekPoint[] = Array.from({ length: W }, (_, i) => program.weekMeta(i + 1)!).map((w) => {
     const ws = sessions.filter((s) => s.week === w.week);
     const load = (kind: string) =>
-      ws.filter((s) => s.kind === kind).reduce((sum, s) => sum + (Number(s.sessionRpe) || 0) * (s.durationMin ?? 0), 0);
-    const ids = new Set(ws.filter((s) => s.kind === "strength").map((s) => s.id));
-    const weekSets = logged.filter((l) => ids.has(l.sessionId));
+      ws.filter((s) => s.kind === kind).reduce((sum, s) => sum + sessionLoad(s), 0);
+    const weekSets = ws.filter(s=>s.kind==="strength").flatMap(s=>bySession.get(s.id)??[]);
     return {
       label: `W${w.week}`,
       strength: load("strength"),
       mat: load("mat"),
       conditioning: load("conditioning"),
       contactsDone: contactsDone(weekSets, program),
-      contactsPlanned: w.contacts.total,
+      contactsPlanned: weeklyPlan(program,w.week,ws).contacts,
       tonnage: Math.round(tonnage(weekSets)),
     };
   });

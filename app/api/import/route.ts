@@ -1,6 +1,7 @@
+import { revalidatePath } from "next/cache";
 import { NextRequest, NextResponse } from "next/server";
 import { AUTH_COOKIE, authToken } from "@/lib/auth";
-import { FitImportError } from "@/lib/fit-import";
+import { FitImportError, MAX_FIT_BYTES } from "@/lib/fit-import";
 import { importWorkout, resolveTarget, type ImportOptions } from "@/lib/workout-import";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +17,8 @@ export const dynamic = "force-dynamic";
 export async function POST(req: NextRequest) {
   if (!(await authorised(req))) return NextResponse.json({ ok: false, error: "Unauthorized" }, { status: 401 });
 
+  if (Number(req.headers.get("content-length")) > MAX_FIT_BYTES+65536) return NextResponse.json({ok:false,error:"FIT file too large"},{status:413});
+  try {
   let bytes: Uint8Array;
   const form = req.headers.get("content-type")?.includes("multipart/form-data") ? await req.formData() : null;
   if (form) {
@@ -30,7 +33,7 @@ export async function POST(req: NextRequest) {
   const url = new URL(req.url);
   const opt = (name: string) => {
     const v = req.headers.get(`x-${name}`) ?? url.searchParams.get(name) ?? (form?.get(name) as string | null) ?? null;
-    return v?.trim() ? v.trim() : null;
+    return v && typeof v === "string" && v.trim() ? v.trim() : null;
   };
   const rpe = opt("rpe");
   const options: ImportOptions = {
@@ -39,19 +42,18 @@ export async function POST(req: NextRequest) {
     notes: opt("notes"),
   };
 
-  try {
     const result = await importWorkout(bytes, options);
-    console.log(`[import] ${result.action} ${result.kind} ${result.sessionId}: ${result.summary}`);
-    const path = result.kind === "mat" ? `/mat?id=${result.sessionId}&imported=${result.action}` : `/conditioning/${result.week}`;
+    if (!result.archived) revalidatePath("/", "layout");
+    const path = result.archived ? `/programs/${result.programId}` : result.kind === "mat" ? `/mat?id=${result.sessionId}&imported=${result.action}` : `/conditioning/${result.week}`;
     return NextResponse.json({
       ok: true,
       action: result.action,
-      message: `${result.action === "merged" ? "Merged" : result.action === "updated" ? "Updated" : "Saved"}: ${result.summary}`,
+      message: result.archived ? result.summary : `${result.action === "merged" ? "Merged" : result.action === "updated" ? "Updated" : "Saved"}: ${result.summary}`,
       url: new URL(path, url.origin).toString(),
     });
   } catch (err) {
-    if (err instanceof FitImportError) return NextResponse.json({ ok: false, error: err.message }, { status: 400 });
-    console.error("[import] failed:", err);
+    if (err instanceof FitImportError) return NextResponse.json({ ok: false, error: err.message }, { status: err.status });
+    if (err instanceof TypeError) return NextResponse.json({ok:false,error:"Invalid upload."},{status:400});
     return NextResponse.json({ ok: false, error: "The import failed on the server. Try again in a minute." }, { status: 500 });
   }
 }

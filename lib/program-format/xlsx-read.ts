@@ -1,6 +1,6 @@
 // Reads a program from the standard .xlsx template and checks it. Every problem comes back with its sheet,
 // row and column so it can be fixed in Excel; the program is only returned when there are no errors.
-import { readXlsx, type CellValue, type Sheet } from "./xlsx-cells";
+import { readXlsx, WorkbookLimitError, type CellValue, type Sheet } from "./xlsx-cells";
 import {
   DAYS,
   EXERCISE_TYPES,
@@ -78,7 +78,7 @@ export function parseWeeks(raw: string): number[] | null {
     if (!m) return null;
     const a = Number(m[1]);
     const b = m[2] ? Number(m[2]) : a;
-    if (b < a) return null;
+    if (a<1 || b > 52 || b<a || out.length+b-a+1>52) return null;
     for (let w = a; w <= b; w++) out.push(w);
   }
   return out.length ? out : null;
@@ -138,7 +138,8 @@ export async function parseProgramWorkbook(data: ArrayBuffer | Uint8Array): Prom
   let wb: Sheet[];
   try {
     wb = await readXlsx(data);
-  } catch {
+  } catch (e) {
+    if (e instanceof WorkbookLimitError) return {program:null,issues:[{level:"error",sheet:"(file)",message:e.message}]};
     return { program: null, issues: [{ level: "error", sheet: "(file)", message: "This isn't a readable .xlsx file." }] };
   }
   const err = (sheet: string, message: string, row?: number, column?: string) => issues.push({ level: "error", sheet, row, column, message });
@@ -161,7 +162,7 @@ export async function parseProgramWorkbook(data: ArrayBuffer | Uint8Array): Prom
   if (progWs && !name) err(INFO_SHEETS.program, "Name is empty.", undefined, "Name");
   if (progWs && (weeks == null || !Number.isInteger(weeks) || weeks < 1 || weeks > 52)) err(INFO_SHEETS.program, "Weeks must be a whole number from 1 to 52.", undefined, "Weeks");
   if (version != null && version !== FORMAT_VERSION) warn(INFO_SHEETS.program, `Format version ${version}; this app reads version ${FORMAT_VERSION}.`);
-  const W = weeks && Number.isInteger(weeks) ? weeks : 0;
+  const W = weeks && Number.isInteger(weeks) && weeks<=52 && weeks>0 ? weeks : 0;
 
   const table = (key: keyof typeof SHEETS, required: boolean) => {
     const spec = SHEETS[key];
@@ -195,6 +196,7 @@ export async function parseProgramWorkbook(data: ArrayBuffer | Uint8Array): Prom
     if (schedule.some((d) => d.day === day)) { err(SC.sheet, `${day} appears twice.`, r.row, "Day"); continue; }
     if (!plan) { err(SC.sheet, `Plan "${r.text("plan")}" must be one of: ${PLAN_TYPES.join(", ")}.`, r.row, "Plan"); continue; }
     if (plan === "Session" && (!session || !codes.has(session))) err(SC.sheet, `Session "${session ?? ""}" isn't in Sessions.`, r.row, "Session");
+    if (plan==="Session" && schedule.some(d=>d.session===session)) err(SC.sheet,`Session ${session} already has a day. Use a distinct session code.`,r.row,"Session");
     schedule.push({ day, plan, session: plan === "Session" ? session : null, note: r.text("note"), duration: r.text("duration") });
   }
   for (const d of DAYS) {
@@ -253,6 +255,12 @@ export async function parseProgramWorkbook(data: ArrayBuffer | Uint8Array): Prom
     };
   });
   const liftKeys = new Set<string>();
+  const owners=new Map<string,string>();
+  for(const l of lifts) for(const name of l.exercises) {
+    const previous=owners.get(name);
+    if (previous && previous!==l.key) err(L.sheet,`${name} already counts toward ${previous}. Use one lift per exercise.`,l.row,"Counts from");
+    owners.set(name,l.key);
+  }
   for (const l of lifts) {
     if (liftKeys.has(l.key)) err(L.sheet, `Key "${l.key}" is repeated.`, l.row, "Key");
     liftKeys.add(l.key);
@@ -284,6 +292,7 @@ export async function parseProgramWorkbook(data: ArrayBuffer | Uint8Array): Prom
     if (!/^\d+[a-z]?$/i.test(order)) bad(col("order"), `Order "${order}" must be a number, optionally with a letter (4a).`);
     if (!type) bad(col("type"), `Type "${r.text("type")}" must be one of: ${EXERCISE_TYPES.join(", ")}.`);
     if (!nm) bad(col("name"), "Exercise name is empty.");
+    if (setsFromLabel(setsLabel)>20) bad(col("setsLabel"),"Maximum 20 sets per exercise.");
     if (!/^\d+(\+\d+)*$/.test(setsLabel) || setsFromLabel(setsLabel) < 1) bad(col("setsLabel"), `Sets "${r.text("setsLabel")}" must be a number like 4 or 1+3.`);
     if (pct != null && (Number.isNaN(pct) || pct <= 0 || pct > 1.2)) bad(col("pct"), `% 1RM "${r.text("pct")}" must be like 80% or 0.8.`);
     if (pct != null && !Number.isNaN(pct) && !lift) bad(col("lift"), "% 1RM needs a 1RM lift.");
@@ -340,6 +349,14 @@ export async function parseProgramWorkbook(data: ArrayBuffer | Uint8Array): Prom
     if (!Number.isInteger(week) || week! < 1 || week! > W) err(C.sheet, `Week "${r.text("week")}" must be within 1–${W || "?"}.`, r.row, "Week");
     return { week: week ?? 0, system: r.text("system"), main: r.text("main"), alternative: r.text("alternative"), optional: r.text("optional"), video: r.text("video") || null };
   });
+  for (let w=1;w<=W;w++) {
+    for(const d of schedule) if(d.session && !exercises.some(e=>e.week===w && e.session===d.session))
+      warn(E.sheet,`Week ${w} has no exercises for scheduled session ${d.session}.`);
+    if(schedule.some(d=>d.plan==="Mat + optional conditioning") && !conditioning.some(c=>c.week===w && c.optional))
+      warn(SHEETS.conditioning.name,`Week ${w} has no optional conditioning protocol.`);
+    if(conditioning.length && schedule.some(d=>d.plan.includes("onditioning")) && !conditioning.some(c=>c.week===w))
+      warn(SHEETS.conditioning.name,`Week ${w} has no conditioning protocol.`);
+  }
   if (!conditioning.length && schedule.some((d) => d.plan.includes("onditioning"))) warn(SHEETS.conditioning.name, "The Schedule has conditioning days but there's no Conditioning sheet.");
   const PR = table("protocols", false);
   const protocols = PR.rows.map((r) => ({

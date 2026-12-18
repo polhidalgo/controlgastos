@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getSettings, getWeekSessions } from "@/lib/data";
+import { reviewPreferences, getWeekSessions } from "@/lib/data";
 import { programWeek, todayISO } from "@/lib/dates";
 import { getActiveProgram } from "@/lib/active-program";
 import { generateWeeklyReview } from "@/lib/review";
@@ -14,22 +14,23 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const [settings, program] = await Promise.all([getSettings(), getActiveProgram()]);
-  const week = programWeek(settings.startDate, todayISO());
+  if (!(await reviewPreferences()).scheduled) return NextResponse.json({ skipped: "disabled" });
+  const program = await getActiveProgram();
+  const week = programWeek(program.startDate, todayISO());
   if (week < 1 || week > program.weeks) {
     return NextResponse.json({ skipped: `outside the program (week ${week})` });
   }
-  const sessions = await getWeekSessions(week);
+  const sessions = await getWeekSessions(week, program.id);
   if (sessions.length === 0) {
     return NextResponse.json({ skipped: `nothing logged in week ${week}` });
   }
 
   try {
-    const review = await generateWeeklyReview(week, "schedule");
+    const review = await generateWeeklyReview(week, { source: "schedule", programId: program.id });
     console.log(`[cron] week ${week} reviewed with ${review.model}`);
     return NextResponse.json({ week, model: review.model });
-  } catch (err) {
-    console.error("[cron] review failed", err);
-    return NextResponse.json({ error: err instanceof Error ? err.message : String(err) }, { status: 500 });
+  } catch {
+    console.error("[cron] review failed");
+    return NextResponse.json({ error: "Review unavailable" }, { status: 500 });
   }
 }

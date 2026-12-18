@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
-export type CatalogEntry = { name: string; block: string; video: string | null };
+export type CatalogEntry = { name: string; block: string; video: string | null; contactsPerSet?:number };
 
 /**
  * ⇄ Swap: pick what you really did instead of the planned exercise — your earlier swaps, the same block of the

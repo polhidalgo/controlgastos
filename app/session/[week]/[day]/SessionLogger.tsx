@@ -9,6 +9,7 @@ import { Art, CheckIcon } from "@/app/components/ui";
 import { deleteStrengthSession } from "@/lib/actions";
 import { confirmed, enqueue, flush, forgetSession, hasOutstanding, restore, subscribe, onAccepted, type SyncState } from "@/lib/offline-queue";
 import { MAX_SETS, MAX_NOTE, newId, type Change, type Edit, type Version } from "@/lib/sync-protocol";
+import {adjustedPlan,jumpContacts} from "@/lib/metrics";
 import { todayISO } from "@/lib/dates";
 import type { LastPerformance } from "@/lib/data";
 import {
@@ -44,7 +45,7 @@ type Props = {
   day: string;
   exercises: Exercise[];
   targets: Record<string, number | null>;
-  plannedContacts: number;
+
   session: SessionInfo | null;
   defaultBodyweight: number | null;
   initialSets: Record<string, SetState>;
@@ -92,6 +93,7 @@ export default function SessionLogger(props: Props) {
   const [error, setError] = useState<string | null>(null);
   const [sync, setSync] = useState<SyncState | null>(null);
   const [swaps, setSwaps] = useState<Record<string, string>>(props.initialSwaps);
+  const [overrides,setOverrides]=useState<Record<string,boolean>>({});
   const [swapFor, setSwapFor] = useState<Exercise | null>(null);
 
   const [ready, setReady] = useState(false);
@@ -172,6 +174,7 @@ export default function SessionLogger(props: Props) {
   const realName = (ex: Exercise) => swaps[ex.key] ?? ex.name;
   /** The % target only survives a swap to an exercise on the same 1RM (snatch complex → hang power snatch). */
   const targetFor = (ex: Exercise) => {
+    if (adjustForReadiness(ex,readiness).skipped || (readiness==="red" && ex.type==="Weightlifting")) return null;
     const t = props.targets[ex.key];
     const real = swaps[ex.key];
     if (t == null || !real) return t ?? null;
@@ -216,6 +219,7 @@ export default function SessionLogger(props: Props) {
   };
 
   const placeholderWeight = (ex: Exercise, n: number) => {
+    if (readiness==="red" && (ex.type==="Weightlifting" || adjustForReadiness(ex,readiness).skipped)) return "";
     const t = targetFor(ex);
     if (t) return String(t);
     const prev = sets[`${ex.key}#${n - 1}`]?.weightKg;
@@ -282,16 +286,13 @@ export default function SessionLogger(props: Props) {
   if (!ready) return <p role="status">{error ?? "Loading saved changes…"}</p>;
 
   // Progress counters
-  const loggable = props.exercises.filter((e) => !adjustForReadiness(e, readiness).skipped);
-  const totalSets = loggable.reduce((s, e) => s + adjustForReadiness(e, readiness).sets, 0);
+  const {sets:totalSets,contacts:plannedContacts}=adjustedPlan(props.exercises,readiness);
   const doneSets = Object.values(sets).filter((s) => s.done).length;
   const contacts = props.exercises.reduce((sum, ex) => {
-    if (!ex.contactsPerSet) return sum;
-    return (
-      sum +
-      Object.entries(sets).filter(([k, s]) => k.startsWith(`${ex.key}#`) && s.done).length * ex.contactsPerSet
-    );
-  }, 0);
+    const planned = swaps[ex.key] ? catalogByName.get(realName(ex))?.contactsPerSet ?? 0 : ex.contactsPerSet;
+    return sum+Object.entries(sets).reduce((n,[key,value])=>key.startsWith(`${ex.key}#`)
+      ? n+jumpContacts(value.done,value.reps,planned) : n,0);
+  },0);
 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px] items-start [&>*]:min-w-0">
@@ -313,14 +314,15 @@ export default function SessionLogger(props: Props) {
               <div>
                 {g.items.map((ex, idx) => {
                   const adj = adjustForReadiness(ex, readiness);
+                  const locked = adj.skipped && !overrides[ex.key];
                   const target = targetFor(ex);
                   const swapped = swaps[ex.key] ?? null;
                   const last = props.lastPerf[realName(ex)];
-                  const again = !swapped && session ? lastSwapOf(ex) : null;
+                  const again = !locked && !swapped && session ? lastSwapOf(ex) : null;
                   const isWarmup = isWarmupEx(ex);
                   const n = setCount(ex);
                   return (
-                    <div key={ex.key} className={`px-5 py-4 space-y-2.5 ${idx > 0 ? "border-t" : ""}`} style={{ opacity: adj.skipped ? 0.4 : 1, borderColor: "var(--border)" }}>
+                    <div key={ex.key} className={`px-5 py-4 space-y-2.5 ${idx > 0 ? "border-t" : ""}`} style={{ borderColor: "var(--border)" }}>
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <p className="font-bold text-[1.05rem] leading-snug">
@@ -362,7 +364,10 @@ export default function SessionLogger(props: Props) {
                       )}
                       {last && !isWarmup && <LastLine last={last} />}
 
-                      {session && !isWarmup && (
+                      {session && locked && <button type="button" className="pill" onClick={()=>setOverrides(p=>({...p,[ex.key]:true}))}>
+                        Log anyway · {Object.entries(sets).filter(([k,v])=>k.startsWith(`${ex.key}#`) && v.done).length} done
+                      </button>}
+                      {session && !isWarmup && !locked && (
                         <div className="space-y-1.5 pt-1">
                           <div className="grid grid-cols-[1.75rem_1fr_1fr_4rem_2.75rem] gap-2 text-[11px] font-bold" style={{ color: "var(--muted)" }}>
                             <span>Set</span>
@@ -488,11 +493,12 @@ export default function SessionLogger(props: Props) {
             doneSets={doneSets}
             totalSets={totalSets}
             contacts={contacts}
-            plannedContacts={props.plannedContacts}
+            plannedContacts={plannedContacts}
             pending={pending}
             error={error}
             sync={sessionSync}
             onReadiness={(r) => {
+              setOverrides({});
               setSession({ ...session, readiness: r });
               save({ type: "readiness", value: r }, session.readiness);
             }}
